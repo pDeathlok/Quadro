@@ -1,0 +1,357 @@
+{
+  "format": "quadro-workshop",
+  "version": 1,
+  "title": "我的攀爬架 · 入门示例",
+  "items": [
+    {
+      "id": "da6003e9-a148-44f2-a952-aa97c82c0c31",
+      "type": "t35",
+      "p": [
+        0,
+        0,
+        0
+      ],
+      "o": "X",
+      "color": "red"
+    },
+    {
+      "id": "e3644de3-41c3-4ea2-97c7-a98f1ee14f61",
+      "type": "t35",
+      "p": [
+        0,
+        0,
+        0
+      ],
+      "o": "Y",
+      "color": "green"
+    },
+    {
+      "id": "20aa976c-cfb5-4c14-8dc2-3e3f07bbb691",
+      "type": "t35",
+      "p": [
+        0,
+        0,
+        0
+      ],
+      "o": "Z",
+      "color": "yellow"
+    },
+    {
+      "id": "c3f0fcc3-d1d5-41e6-9a61-8dc1cf9492a4",
+      "type": "t35",
+      "p": [
+        40,
+        0,
+        0
+      ],
+      "o": "Y",
+      "color": "green"
+    },
+    {
+      "id": "e5643340-0ea2-4b36-852c-c3ca752b3b21",
+      "type": "t35",
+      "p": [
+        40,
+        0,
+        0
+      ],
+      "o": "Z",
+      "color": "yellow"
+    },
+    {
+      "id": "0937e6ad-f70c-4655-93f1-0b7be440ebcb",
+      "type": "t35",
+      "p": [
+        0,
+        40,
+        0
+      ],
+      "o": "X",
+      "color": "red"
+    },
+    {
+      "id": "c77b8f8a-0751-4796-afa9-ac3dd1746166",
+      "type": "t35",
+      "p": [
+        0,
+        40,
+        0
+      ],
+      "o": "Z",
+      "color": "yellow"
+    },
+    {
+      "id": "22a21524-b43d-47c0-a3c8-e0509096aea0",
+      "type": "t35",
+      "p": [
+        40,
+        40,
+        0
+      ],
+      "o": "Z",
+      "color": "yellow"
+    },
+    {
+      "id": "b6809fe0-a656-48b0-93c4-e39abb7877ac",
+      "type": "t35",
+      "p": [
+        0,
+        0,
+        40
+      ],
+      "o": "X",
+      "color": "red"
+    },
+    {
+      "id": "d7e106cf-4e64-4c38-a7c2-ea1080f0e9d5",
+      "type": "t35",
+      "p": [
+        0,
+        0,
+        40
+      ],
+      "o": "Y",
+      "color": "blue"
+    },
+    {
+      "id": "e554071f-0f55-4f32-bb75-a42d62d274a5",
+      "type": "t35",
+      "p": [
+        40,
+        0,
+        40
+      ],
+      "o": "Y",
+      "color": "blue"
+    },
+    {
+      "id": "131e6cda-1a3f-4481-97ab-9a899dd7cb38",
+      "type": "t35",
+      "p": [
+        0,
+        40,
+        40
+      ],
+      "o": "X",
+      "color": "red"
+    },
+    {
+      "id": "129772ef-096f-4a49-811d-4e238712f459",
+      "type": "t35",
+      "p": [
+        0,
+        40,
+        0
+      ],
+      "o": "Y",
+      "color": "green"
+    },
+    {
+      "id": "b156d242-b8dc-4fad-8ae1-22fbbfd22a8b",
+      "type": "t35",
+      "p": [
+        40,
+        40,
+        0
+      ],
+      "o": "Y",
+      "color": "green"
+    },
+    {
+      "id": "0a03dd4d-b2a5-43f8-a696-19b6fea5aad8",
+      "type": "t35",
+      "p": [
+        0,
+        80,
+        0
+      ],
+      "o": "X",
+      "color": "yellow"
+    },
+    {
+      "id": "e683d457-e2e1-4daf-8b95-bc7972de7949",
+      "type": "t35",
+      "p": [
+        0,
+        80,
+        0
+      ],
+      "o": "Z",
+      "color": "yellow"
+    },
+    {
+      "id": "81b12f9f-be5a-49ad-8fe5-2e936cc57551",
+      "type": "t35",
+      "p": [
+        40,
+        80,
+        0
+      ],
+      "o": "Z",
+      "color": "yellow"
+    },
+    {
+      "id": "c48c8198-7b71-4063-82d0-5fa4108511f6",
+      "type": "t35",
+      "p": [
+        0,
+        40,
+        40
+      ],
+      "o": "Y",
+      "color": "blue"
+    },
+    {
+      "id": "eab4babc-2aca-48e1-9019-bd3377b97ccf",
+      "type": "t35",
+      "p": [
+        40,
+        40,
+        40
+      ],
+      "o": "Y",
+      "color": "blue"
+    },
+    {
+      "id": "7689485c-62ff-4a7a-89c8-2e7599b1599c",
+      "type": "t35",
+      "p": [
+        0,
+        80,
+        40
+      ],
+      "o": "X",
+      "color": "yellow"
+    },
+    {
+      "id": "181b0795-7381-415d-8760-0cfb966e153e",
+      "type": "t35",
+      "p": [
+        40,
+        0,
+        0
+      ],
+      "o": "X",
+      "color": "red"
+    },
+    {
+      "id": "933058bf-94a3-4f21-8f2c-8fe599eedb94",
+      "type": "t35",
+      "p": [
+        80,
+        0,
+        0
+      ],
+      "o": "Y",
+      "color": "green"
+    },
+    {
+      "id": "801e7078-65d4-43a4-8c7a-da23c697ef6a",
+      "type": "t35",
+      "p": [
+        80,
+        0,
+        0
+      ],
+      "o": "Z",
+      "color": "yellow"
+    },
+    {
+      "id": "ed2d53dc-fe2e-49ce-8622-add34c63a1f3",
+      "type": "t35",
+      "p": [
+        40,
+        40,
+        0
+      ],
+      "o": "X",
+      "color": "yellow"
+    },
+    {
+      "id": "a45ad40f-412e-436f-a6ff-5dd74a23dae3",
+      "type": "t35",
+      "p": [
+        80,
+        40,
+        0
+      ],
+      "o": "Z",
+      "color": "yellow"
+    },
+    {
+      "id": "27ff7dc4-342a-4b1c-96a1-77650ddc0d41",
+      "type": "t35",
+      "p": [
+        40,
+        0,
+        40
+      ],
+      "o": "X",
+      "color": "red"
+    },
+    {
+      "id": "cd90dfae-45b6-4a59-98d8-7fa47df0ab5f",
+      "type": "t35",
+      "p": [
+        80,
+        0,
+        40
+      ],
+      "o": "Y",
+      "color": "green"
+    },
+    {
+      "id": "f11e08d3-fa63-4116-94ff-2c92739de8ab",
+      "type": "t35",
+      "p": [
+        40,
+        40,
+        40
+      ],
+      "o": "X",
+      "color": "yellow"
+    },
+    {
+      "id": "7e6a18fe-2f9e-4a89-aebc-e2a492a0323d",
+      "type": "p40",
+      "p": [
+        0,
+        80,
+        0
+      ],
+      "o": "XZ",
+      "color": "yellow"
+    },
+    {
+      "id": "bc15e3cb-aa64-4e6e-a23c-2704b7ce533a",
+      "type": "p40",
+      "p": [
+        40,
+        40,
+        0
+      ],
+      "o": "XZ",
+      "color": "blue"
+    },
+    {
+      "id": "0c4a3ef8-3482-4c95-9d58-3ba1745222ed",
+      "type": "p40",
+      "p": [
+        0,
+        40,
+        40
+      ],
+      "o": "XY",
+      "color": "red"
+    }
+  ],
+  "inventory": {},
+  "kitInventory": {
+    "custom": {},
+    "overrides": {},
+    "quantities": {
+      "evolution": 1,
+      "pyramid-upgrade": 1
+    }
+  }
+}
