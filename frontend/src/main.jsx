@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
   Box, Check, ChevronDown, ChevronUp, Crosshair, FilePlus2, Hand, List,
-  Maximize, MousePointer2, Move3D, Package2, Pencil, Plus, Redo2, Trash2, Undo2, X,
+  Maximize, MousePointer2, Move3D, Package2, Pencil, Plus, Redo2, Save, Trash2, Undo2, X,
 } from 'lucide-react';
 import {
-  colors, common, emptyPlan, jointsFor, makePart, modelBounds, orientations, parts,
+  angleMount, colors, common, emptyPlan, jointsFor, makePart, orientations, parts,
   panelAxes, partPoints, placementError, replaceTube, tubeDirection, updateTube, usageFor, validatePlan,
 } from './model.js';
 import { Viewport } from './viewport.js';
@@ -15,14 +16,41 @@ import { ChooseInventory } from './shared-inventory.jsx';
 import { PlanLibrary } from './plan-library.jsx';
 import { createPlan, fileAutosave, lastActivePlan, listPlans, loadPlan, loadInventory, saveInventory, rememberPlan } from './plan-files.js';
 import { inventoryPartName, readKitInventory, shortageFor, summarizeInventory } from './kit-inventory.js';
+import { previewQdf } from './qdf-import.js';
 import './style.css';
 
 const tabs = [['all','全部'],['tube','管件'],['joint','接头'],['panel','面板']];
 const views = [['top','上','俯视图'],['front','前','正视图'],['right','右','右视图']];
 const axisLabels = {X:'X →','-X':'X ←',Y:'Y ↑','-Y':'Y ↓',Z:'Z 前','-Z':'Z 后'};
 const planeLabels = {XZ:'水平 · X 长边',ZX:'水平 · Z 长边',XY:'正面 · X 长边',YX:'正面 · Y 长边',ZY:'侧面 · Z 长边',YZ:'侧面 · Y 长边'};
-const quickColors = ['green','blue','yellow','red','graphite','white'];
+const buildColors = ['green','blue','yellow','red'];
+const quickColors = [...buildColors,'graphite','white'];
+
+function newPartColor(type) {
+  const part=parts[type];
+  if (part.external || !['tube','panel'].includes(part.group)) return part.color;
+  return buildColors[Math.floor(Math.random()*buildColors.length)];
+}
 const pad = (value) => String(value).padStart(2,'0');
+const installHeight = (piece) => Math.round(Math.min(...partPoints(piece).map((p)=>p[1]))*100)/100;
+const formatPoint = (p) => p.map((value)=>Number(value.toFixed(2))).join(', ');
+
+function downloadFile(name,content,type) {
+  const link=document.createElement('a');
+  const url=URL.createObjectURL(new Blob([content],{type}));
+  link.href=url;
+  link.download=name.replace(/[\\/:*?"<>|]/g,'-');
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+function exportParts(title,rows) {
+  const csv=(value)=>'"'+String(value??'').replaceAll('"','""')+'"';
+  const lines=[['零件','用量','已知库存','缺件'],...rows.map(row=>[row.name,row.used,row.total,row.short??'待核对'])];
+  downloadFile(title+'-物料清单.csv','\uFEFF'+lines.map(line=>line.map(csv).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+}
 
 const historyFor=(record)=>({id:record.id,past:[],now:record.plan,future:[]});
 
@@ -42,7 +70,7 @@ function IconButton({ icon: Icon, label, children, className='', ...props }) {
   </button>;
 }
 
-function Header({ plan, saveStatus, onTitle, onUndo, onRedo, canUndo, canRedo, onLibrary, onRetry, busy }) {
+function Header({ plan, saveStatus, onTitle, onUndo, onRedo, canUndo, canRedo, onLibrary, onSave, busy }) {
   const [editing,setEditing] = useState(false);
   return <header className="topbar">
     <div className="brand"><Box size={39} strokeWidth={2.25} /><strong>QUADRO 搭建工坊</strong></div>
@@ -59,10 +87,10 @@ function Header({ plan, saveStatus, onTitle, onUndo, onRedo, canUndo, canRedo, o
           <span>{plan.title}</span><ChevronDown size={16} />
         </button>}
       {!editing && <IconButton icon={Pencil} label="重命名方案" className="plain" disabled={busy} onClick={()=>setEditing(true)} />}
-      <button type="button" className={'save-status'+(/失败|更新/.test(saveStatus)?' failed':'')} title="立即保存方案文件" onClick={onRetry}
-        disabled={busy || saveStatus==='已写入文件'}>{saveStatus}</button>
+      <span role="status" className={'save-status'+(/失败|更新/.test(saveStatus)?' failed':'')}>{saveStatus}</span>
     </div>
     <div className="header-actions">
+      <IconButton icon={Save} label="保存方案" title="保存方案（Ctrl+S / ⌘S）" aria-keyshortcuts="Control+S Meta+S" onClick={onSave} disabled={busy || saveStatus==='保存中…'}>保存</IconButton>
       <IconButton icon={Undo2} label="撤销" onClick={onUndo} disabled={busy||!canUndo} />
       <IconButton icon={Redo2} label="重做" onClick={onRedo} disabled={busy||!canRedo} />
 
@@ -139,8 +167,8 @@ function Orientation({ type, value, onChange }) {
   for (const option of orientations(type)) {
     const diag=kind==='tube' ? !Object.hasOwn(axisLabels,tubeDirection(option))
       : kind==='panel' ? option.includes('/') : option.split(',').some((key)=>!Object.hasOwn(axisLabels,key));
-    const group=option.startsWith('shop-roof:')?'45° 屋顶试配 · 20 cm 投影':diag?'45° 斜放':'直向';
-    const label=kind==='tube' ? axisLabels[option]??tubeDirection(option) : kind==='panel' ? planeLabels[option]??panelAxes(option).join(' / ') : option.replaceAll(',',' / ');
+    const group=option.startsWith('mount:')?'带偏移的 45° 斜接件':option.startsWith('shop-roof:')?'旧版屋顶试配':diag?'45° 斜放':'直向';
+    const label=kind==='tube' ? axisLabels[option]??tubeDirection(option) : kind==='panel' ? planeLabels[option]??panelAxes(option).join(' / ') : option.replace(/^mount:/,'').replaceAll(',',' / ');
     if (!groups.has(group)) groups.set(group,[]);
     groups.get(group).push([option,label]);
   }
@@ -165,11 +193,30 @@ function PositionFields({ defaultPosition, onSave, action, onCancel }) {
   </form>;
 }
 
+function AngleMountTools({ mount, onAttach }) {
+  const [type,setType]=useState('t35');
+  return <div className="precision">
+    <p>斜管插口 ({formatPoint(mount.socket)}) cm</p>
+    <div className="check-actions">
+      <select aria-label="斜管长度" value={type} onChange={event=>setType(event.target.value)}>
+        {['t15','t25','t35'].map(key=><option key={key} value={key}>{parts[key].length} cm</option>)}
+      </select>
+      <button type="button" className="button" onClick={()=>onAttach(type)}>接入斜管</button>
+    </div>
+  </div>;
+}
+
 function Inspector({ selected, actions }) {
   if (!selected) return null;
+  const mount=angleMount(selected);
+  const isTube=parts[selected.type].group==='tube';
+  const points=isTube?partPoints(selected):null;
   return <section className="inspector">
     <div className="inspect-title"><div><span>所选零件</span><h3>{parts[selected.type].name}</h3></div>
       <IconButton icon={X} label="取消选择" className="plain" onClick={actions.clear} /></div>
+    {mount && <><p>基座 ({formatPoint(selected.p)}) cm</p>
+      <AngleMountTools key={selected.id} mount={mount} onAttach={actions.attachSlope} /></>}
+    {points && <p>管件标称 {parts[selected.type].length} cm<br />A ({formatPoint(points[0])}) · B ({formatPoint(points[1])}) cm</p>}
     {selected.id.startsWith('auto:') ? <p>由管端方向自动匹配。移动或删除直管时会重新计算。</p> : <>
       <Swatches value={selected.color} onChange={(color)=>actions.change({color})} />
       <details className="precision"><summary>精确调整</summary>
@@ -186,24 +233,6 @@ function Inspector({ selected, actions }) {
   </section>;
 }
 
-function CentralLayout({ isOpenShop, hasTrampoline }) {
-  const label = hasTrampoline?'小卖铺与中央蹦床布局':isOpenShop?'开敞小卖铺布局':'中央留空布局';
-  return <section className="shop-layout central-layout" aria-label={label}>
-    <div className="central-heading"><h3>3 × 4 格布局</h3><span>层高 250 cm</span></div>
-    <div className="central-plan">
-      <span className="central-ladder">侧边横梯<br /><small>高 160 cm</small></span>
-      <span className="central-back">后方攀爬平台</span>
-      <span className="central-clear">{hasTrampoline?'中央蹦床':isOpenShop?'中央区域':'中央留空'}<br />
-        <small>{hasTrampoline?'2 × 2 格 · 自有配件':'2 × 2 格 · 占地示意'}</small></span>
-      <span className="central-shop">前方 45° 斜顶小卖铺</span>
-    </div>
-    {isOpenShop
-      ? <p>柜台后方贯通，右侧留入口。上下层为位置示意。实际使用蹦床时，上层平台须移出跳跃净空，并核对厂家要求的框架兼容性与上下净空。</p>
-      : <p>中央留空上方保持通透。蹦床安装需按型号核对净空。横梯的承载与使用空间待现场确认。</p>}
-    <p>屋顶按 45° 试配，斜管和接头的实物插接尺寸需复核。</p>
-  </section>;
-}
-
 function ShopLayout() {
   return <section className="shop-layout" aria-label="前铺后架布局">
     <h3>前铺后架</h3>
@@ -217,13 +246,21 @@ function ShopLayout() {
   </section>;
 }
 
-function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, counts, thumbs, selected, actions, visible, onClose, onInventory, stock, onKits }) {
+function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, counts, thumbs, selected, actions, visible, onClose, onInventory, stock, onKits, highlight, onHighlight, assembly, onAssembly }) {
   const [tab,setTab] = useState('usage');
-  const keys = tab==='usage' ? Object.keys(counts).sort((a,b)=>(shortageFor(b,counts[b],stock)??0)-(shortageFor(a,counts[a],stock)??0))
-    : [...new Set([...Object.keys(parts),...Object.keys(stock.total)])].filter((type)=>!parts[type]?.external);
+  const [shortOnly,setShortOnly]=useState(false);
+  const usedRows=Object.entries(counts).map(([type,used])=>{
+    const external=Boolean(parts[type]?.external);
+    const short=external?0:!stock.boxCount && !Object.hasOwn(stock.total,type)?null:shortageFor(type,used,stock);
+    return {type,used,external,short,name:external?parts[type].name:inventoryPartName(type),
+      total:external?'自有配件':stock.total[type]??(stock.boxCount && !stock.incomplete?0:undefined)};
+  }).sort((a,b)=>(b.short??0)-(a.short??0));
+  const shortageCount=usedRows.filter(row=>row.short>0).length;
+  const unknownCount=usedRows.filter(row=>row.short===null).length;
+  const stockKeys=[...new Set([...Object.keys(parts),...Object.keys(stock.total)])].filter(type=>!parts[type]?.external);
+  const rows=tab==='usage' ? usedRows.filter(row=>!shortOnly||row.short>0) :
+    stockKeys.map(type=>({type,name:inventoryPartName(type),total:stock.total[type]??(stock.boxCount&&!stock.incomplete?0:undefined)}));
   const openEnds = joints.reduce((sum,joint)=>sum+joint.open,0);
-  const size = modelBounds(plan.items);
-  const dimensions = size.max.map((n,i)=>n-size.min[i]+5);
   return <aside className={'side plan'+(visible?' mobile-open':'')} aria-label="方案清单">
     <div className="pane-head"><h2><List />方案清单</h2><IconButton icon={X} label="关闭方案清单" className="mobile-only" onClick={onClose} /></div>
     <div className="segmented" aria-label="清单类型">
@@ -233,9 +270,23 @@ function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, coun
     <div className="side-scroll">
       {tab==='usage' && <Inspector selected={selected} actions={actions} />}
       {tab==='usage' && plan.layout==='shop-climb-2x2' && <ShopLayout />}
-      {tab==='usage' && ['central-shop-v2','central-shop-v3'].includes(plan.layout) &&
-        <CentralLayout isOpenShop={plan.layout==='central-shop-v3'} hasTrampoline={plan.items.some((item)=>item.type==='pTramp2')} />}
-      {plan.items.length>0 && tab==='usage' && !selected && <p className="size-note">参考外廓（宽 × 高 × 深）<br />{dimensions.join(' × ')} cm</p>}
+      {tab==='usage' && !!usedRows.length && <section className="stock-summary" aria-label="用量核对">
+        <p>{shortageCount?shortageCount+' 种零件缺货':unknownCount?'库存待核对':'已登记库存覆盖当前用量'}
+          {!!shortageCount && !!unknownCount && ' · '+unknownCount+' 种待核对'}</p>
+        <div className="check-actions">
+          <button className="button" type="button" aria-pressed={shortOnly} onClick={()=>setShortOnly(!shortOnly)}>只看缺件</button>
+          <button className="button" type="button" onClick={()=>exportParts(plan.title,usedRows)}>导出 CSV</button>
+        </div>
+      </section>}
+      {tab==='usage' && assembly.heights.length>0 && <section className="stock-summary" aria-label="分层搭建">
+        <button className="button" type="button" aria-expanded={assembly.height!==null}
+          onClick={()=>onAssembly(assembly.height===null?assembly.heights[0]:null)}>分层查看</button>
+        {assembly.height!==null && <label className="assembly-layer">显示至
+          <select aria-label="搭建层高度" value={assembly.height} onChange={event=>onAssembly(Number(event.target.value))}>
+            {assembly.heights.map(height=><option key={height} value={height}>{height} cm</option>)}
+          </select>
+        </label>}
+      </section>}
       {tab==='inventory' && <section className="stock-summary" aria-label="套装库存">
         <IconButton icon={Package2} label="套装管理" className="primary" onClick={onKits}>套装管理</IconButton>
         <p>{stock.boxCount ? '已登记 '+stock.boxCount+' 套，按配件规格自动汇总。' : '选择已购套装，自动填入配件库存。'}</p>
@@ -243,18 +294,16 @@ function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, coun
         <p>所有方案共用这份库存。散件只填套装以外的数量。</p>
       </section>}
       {tab==='inventory' && <div className="stock-labels" aria-hidden="true"><span>配件</span><span>已知库存</span><span>散件</span></div>}
-      {tab==='usage' && !keys.length && <p className="empty-note">选一个零件放到画布上，用量会显示在这里。</p>}
+      {tab==='usage' && !rows.length && <p className="empty-note">{shortOnly?'暂无已确认的缺件。':'选一个零件放到画布上，用量会显示在这里。'}</p>}
       <ul className={'usage-list'+(tab==='inventory'?' inventory-rows':'')}>
-        {keys.map((type)=>{
-          const used=counts[type]??0;
-          const short=!stock.boxCount && !Object.hasOwn(stock.total,type)?null:shortageFor(type,used,stock);
-          const external=parts[type]?.external;
-          const name=external?parts[type].name:inventoryPartName(type);
-          const total=stock.total[type] ?? (stock.boxCount && !stock.incomplete ? 0 : undefined);
+        {rows.map(({type,used,external,short,name,total})=>{
           const inBox=stock.fromKits[type]??0;
           return <li key={type} aria-label={tab==='inventory'?name+'库存':undefined}>
             <div className="small-thumb">{parts[type] ? <Thumbnail type={type} thumbnails={thumbs} /> : <InventoryAccessory type={type} />}</div>
-            <span className="part-name">{name}</span>
+            {tab==='usage'
+              ? <button type="button" className="part-name usage-focus" aria-pressed={highlight===type}
+                  onClick={()=>onHighlight(highlight===type?null:type)}>{name}</button>
+              : <span className="part-name">{name}</span>}
             {tab==='usage'
               ? <div className="usage-count"><span>×{pad(used)}</span>
                 {external?<span>自有配件</span>:(short===null || short>0) && <small>{short===null?'待核对':'缺 '+short}</small>}</div>
@@ -276,7 +325,7 @@ function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, coun
 }
 
 function CanvasPanel({ host, thumbs, error, mode, onMode, fit, pickView, build, setBuild, layer, setLayer,
-  manual, setManual, place, message, setDrawer, available, tubeSelected, continuous, setContinuous, actions, extension, onExtend, selected }) {
+  manual, setManual, place, hover, nodeChoice, setNodeChoice, message, setDrawer, available, tubeSelected, continuous, setContinuous, actions, extension, onExtend, selected }) {
   return <main className={'workspace mode-'+mode} aria-label="3D 搭建视图">
     <div className="canvas-host" ref={host}></div>
     <div className="view-heading"><h2><Box />3D 搭建视图</h2>
@@ -296,6 +345,12 @@ function CanvasPanel({ host, thumbs, error, mode, onMode, fit, pickView, build, 
       {extension && <div className="build-controls"><div className="build-title"><strong>从端点 {extension.end?'B':'A'} 延伸</strong>
         <IconButton icon={X} label="取消延伸" className="plain" onClick={()=>onExtend(null)} /></div>
         <div className="extend-directions">{extension.options.map(([o,label])=><button className="button" key={o} onClick={()=>onExtend(o)}>{label}</button>)}</div></div>}
+      {mode==='select' && selected && parts[selected.type].group==='panel' && <div className="panel-height" role="group" aria-label="板件高度">
+        <span>拖板面平移 · 拖 ↕ 升降</span>
+        <span aria-live="polite">高度 {formatPoint([selected.p[1]])} cm</span>
+        <button type="button" className="button" disabled={selected.p[1]<40} onClick={()=>actions.liftPanel(-40)}>↓ 降一格</button>
+        <button type="button" className="button" onClick={()=>actions.liftPanel(40)}>↑ 升一格</button>
+      </div>}
       {tubeSelected && !extension && <div className="mobile-part-actions">
         <strong>{parts[selected.type].name}</strong>
         {!['Y','-Y'].includes(tubeDirection(selected.o)) && <button onClick={()=>actions.endpoint('stand',1)}>立起</button>}
@@ -316,6 +371,22 @@ function CanvasPanel({ host, thumbs, error, mode, onMode, fit, pickView, build, 
           </select></label>
           <button type="button" className="text-button" onClick={()=>setManual(!manual)} aria-expanded={manual}><Crosshair /> 坐标放置</button>
         </div>
+        {parts[build.type].group==='tube' && available && <div className="node-placement">
+          {nodeChoice ? <>
+            {nodeChoice.points.length>1 ? <label>候选节点
+              <select aria-label="候选节点" value={nodeChoice.index}
+                onChange={event=>setNodeChoice({...nodeChoice,index:Number(event.target.value)})}>
+                {nodeChoice.points.map((p,index)=><option key={p.join(',')} value={index}>
+                  X {formatPoint([p[0]])} · Y {formatPoint([p[1]])} · Z {formatPoint([p[2]])}
+                </option>)}
+              </select>
+            </label> : <span>已锁定节点 · X / Y / Z {formatPoint(nodeChoice.points[0])} cm</span>}
+            <div className="node-actions">
+              <button type="button" className="button primary" onClick={()=>place(nodeChoice.points[nodeChoice.index])}>放到此节点</button>
+              <button type="button" className="button" onClick={()=>setNodeChoice(null)}>解锁</button>
+            </div>
+          </> : <span>{hover?'X / Y / Z '+formatPoint(hover)+' cm · ':''}点击端点锁定，切换视角核对前后位置</span>}
+        </div>}
         {(manual || !available) && <PositionFields defaultPosition={[0,layer,0]} key={layer} onSave={place} action={mode==='move'?'确认移动':'添加零件'} />}
       </div>}
       <div className="toolbar" role="toolbar" aria-label="搭建工具">
@@ -339,6 +410,7 @@ function App({initialRecord,initialInventory}) {
   const [saveStatus,setSaveStatus] = useState('已写入文件');
   const [showLibrary,setShowLibrary] = useState(false);
   const [libraryError,setLibraryError] = useState('');
+  const [qdfPreview,setQdfPreview]=useState(null);
   const [busy,setBusy] = useState(false);
   const changing=useRef(false);
   const saver=useRef(null);
@@ -347,6 +419,8 @@ function App({initialRecord,initialInventory}) {
   const [mode,setMode] = useState('select');
   const [build,setBuild] = useState(null);
   const [hover,setHover] = useState(null);
+  const [nodeChoice,setNodeChoice]=useState(null);
+  const lockedNode=nodeChoice?.points[nodeChoice.index]??null;
   const [layer,setLayer] = useState(0);
   const [manual,setManual] = useState(false);
   const [drawer,setDrawer] = useState(null);
@@ -365,6 +439,13 @@ function App({initialRecord,initialInventory}) {
   const inventoryLock=useRef(false);
   const pendingInventory=useRef(null);
   const [showOpen,setShowOpen]=useState(false);
+  const [highlight,setHighlight]=useState(null);
+  const [assemblyHeight,setAssemblyHeight]=useState(null);
+  const assemblyHeights=useMemo(()=>[...new Set(plan.items.map(installHeight))].sort((a,b)=>a-b),[plan.items]);
+  const visibleHeight=assemblyHeight===null?null:assemblyHeights.findLast(height=>height<=assemblyHeight)??assemblyHeights[0]??null;
+  const visibleItems=useMemo(()=>visibleHeight===null?plan.items:plan.items.filter(piece=>installHeight(piece)<=visibleHeight),[plan.items,visibleHeight]);
+  const visibleJoints=useMemo(()=>visibleHeight===null?joints:
+    joints.filter(piece=>Math.round(piece.p[1]*100)/100<=visibleHeight),[joints,visibleHeight]);
   const [continuous,setContinuous]=useState(false);
   const [extension,setExtension]=useState(null);
   const loose=shared.value?.inventory??{};
@@ -410,14 +491,21 @@ function App({initialRecord,initialInventory}) {
   },[]);
 
   function goMode(next) {
-    if (next==='build' && (!build || mode==='move')) setBuild(makePart('t35',[0,0,0]));
+    setNodeChoice(null);
+    if (next==='build' || next==='move') setAssemblyHeight(null);
+    if (next==='build' && mode!=='build') {
+      const draft=build && mode!=='move'?build:makePart('t35',[0,0,0]);
+      setBuild({...draft,color:newPartColor(draft.type)});
+    }
     setExtension(null);setMode(next); setHover(null); setDrawer(null);
     if (next!=='select') setSelectedId(null);
     if (next!=='build') setManual(false);
   }
 
   function pick(type) {
-    setExtension(null);setBuild(makePart(type,[0,0,0]));
+    setNodeChoice(null);
+    setAssemblyHeight(null);
+    setExtension(null);setBuild(makePart(type,[0,0,0],undefined,newPartColor(type)));
     setSelectedId(null); setMode('build'); setHover(null); setDrawer(null);
   }
 
@@ -431,17 +519,20 @@ function App({initialRecord,initialInventory}) {
       : parts[piece.type].group==='tube'?replaceTube(plan.items,piece)
       : plan.items.map((item)=>item.id===piece.id?piece:item);
     commit({...plan,items});
+    setNodeChoice(null);setHover(null);
     if (!plan.items.length) requestAnimationFrame(()=>view.current?.fit('iso'));
     if (!adding || !continuous) {
       setMode('select'); setSelectedId(piece.id); setManual(false); setHover(null);
+    } else if (build.id!=='copy') {
+      setBuild({...build,color:newPartColor(build.type)});
     }
     announce(adding ? '已添加 '+parts[piece.type].name : '已移动零件');
   }
 
-  function editSelected(changes) {
-    if (!selected || selected.id.startsWith('auto:')) return;
-    const updated={...selected,...changes};
-    if (JSON.stringify(updated)===JSON.stringify(selected)) return;
+  function editSelected(changes, item=selected) {
+    if (!item || item.id.startsWith('auto:')) return;
+    const updated={...item,...changes};
+    if (JSON.stringify(updated)===JSON.stringify(item)) return;
     const invalid=placementError(updated,plan.items);
     if (invalid) return announce(invalid);
     const items=parts[updated.type].group==='tube' && (changes.p || changes.o)
@@ -478,11 +569,12 @@ function App({initialRecord,initialInventory}) {
     dispatch({type:'load',record});
     setBuild(null); setSelectedId(null); setHover(null); setDrawer(null); setLayer(0); setManual(false); setMode('select');
     setExtension(null);setShowOpen(false);setShowKits(false);setShowLibrary(false);
+    setAssemblyHeight(null);setHighlight(null);setNodeChoice(null);
     requestAnimationFrame(()=>view.current?.fit('iso'));
   }
 
   function openLibrary() {
-    setLibraryError('');
+    setLibraryError('');setQdfPreview(null);
     setShowLibrary(true);
   }
 
@@ -519,18 +611,29 @@ function App({initialRecord,initialInventory}) {
     return changeFile(()=>loadPlan(id));
   }
 
-  function retrySave() {
-    return saver.current.flush().catch((error)=>announce(error.message));
+  async function saveNow() {
+    try {
+      await saver.current.flush();
+      announce('方案已保存');
+    } catch (error) {
+      announce(error.message);
+    }
   }
 
   async function importFile(event) {
     const input=event.target, chosen=input.files?.[0];
     input.value='';
     if (!chosen) return;
+    setQdfPreview(null);setLibraryError('');
     try {
       if (chosen.size>2_000_000) throw new Error('方案文件过大。');
+      const contents=await chosen.text();
+      if (/\.qdf$/i.test(chosen.name)) {
+        setQdfPreview(previewQdf(contents,chosen.name.replace(/\.qdf$/i,'')));
+        return;
+      }
       let raw;
-      try {raw=JSON.parse(await chosen.text());} catch {throw new Error('请选择搭建工坊导出的 JSON 文件。');}
+      try {raw=JSON.parse(contents);} catch {throw new Error('请选择搭建工坊的 JSON 或 QUADRO 的 QDF 文件。');}
       const imported=validatePlan(raw);
       await changeFile(()=>createPlan(imported));
     } catch (err) {
@@ -539,15 +642,23 @@ function App({initialRecord,initialInventory}) {
     }
   }
 
+  async function exportPdf() {
+    setBusy(true);
+    setLibraryError('');
+    try {
+      const {makePlanPdf}=await import('./plan-pdf.js');
+      const bytes=await makePlanPdf(plan);
+      downloadFile(plan.title+'-多视角.pdf',bytes,'application/pdf');
+    } catch (error) {
+      setLibraryError('PDF 导出失败，请确认浏览器支持 WebGL 后重试。');
+      console.error('PDF export failed',error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function exportFile() {
-    const link=document.createElement('a');
-    const url=URL.createObjectURL(new Blob([JSON.stringify({...plan,...shared.value},null,2)],{type:'application/json'}));
-    link.href=url;
-    link.download=plan.title.replace(/[\\/:*?"<>|]/g,'-')+'.quadro.json';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    downloadFile(plan.title+'.quadro.json',JSON.stringify({...plan,...shared.value},null,2),'application/json');
     announce('已导出方案');
   }
 
@@ -566,7 +677,7 @@ function App({initialRecord,initialInventory}) {
   }
   function extend(o) {
     if (o && extension && selected?.id===extension.id) {
-      const piece=makePart(selected.type,partPoints(selected)[extension.end],o,selected.color);
+      const piece=makePart(selected.type,partPoints(selected)[extension.end],o,newPartColor(selected.type));
       const invalid=placementError(piece,plan.items);
       if (invalid || plan.items.length>=1500) return announce(invalid||'此方案最多可放置 1500 个零件。');
       commit({...plan,items:updateTube(plan.items,null,piece)});
@@ -575,22 +686,23 @@ function App({initialRecord,initialInventory}) {
     setExtension(null);
   }
 
-  callbacks.current={endpoint,hover:(p)=>setHover((previous)=>previous?.join()===p?.join()?previous:p),place,select:(id)=>{
+  callbacks.current={endpoint,lockNodes:points=>setNodeChoice({points,index:0}),hover:(p)=>setHover((previous)=>previous?.join()===p?.join()?previous:p),place,select:(id)=>{
     setSelectedId(id);setExtension(null);
     if (id && matchMedia('(max-width: 740px)').matches) {
       const item=plan.items.find(part=>part.id===id);
-      if (!item || parts[item.type].group!=='tube') setDrawer('plan');
+      if (!item || !['panel','tube'].includes(parts[item.type].group)) setDrawer('plan');
     }
-  },moveTube:(id,changes)=>{
-    if (selected?.id===id) editSelected(changes);
+  },movePart:(id,changes)=>{
+    const item=plan.items.find(part=>part.id===id);
+    if (item) editSelected(changes,item);
   }};
   useLayoutEffect(()=>{
     if (!host.current) return;
     try {
       const viewport=new Viewport(host.current,{
         endpoint:(action,end)=>callbacks.current.endpoint(action,end),
-        hover:(p)=>callbacks.current.hover(p),place:(p)=>callbacks.current.place(p),select:(id)=>callbacks.current.select(id),
-        moveTube:(id,p)=>callbacks.current.moveTube(id,p),
+        hover:(p)=>callbacks.current.hover(p),lockNodes:(points)=>callbacks.current.lockNodes(points),place:(p)=>callbacks.current.place(p),select:(id)=>callbacks.current.select(id),
+        movePart:(id,p)=>callbacks.current.movePart(id,p),
       });
       view.current=viewport;
       setThumbs(viewport.thumbnails);
@@ -601,12 +713,14 @@ function App({initialRecord,initialInventory}) {
     }
   },[Boolean(shared.value)]);
   useLayoutEffect(()=>{
-    view.current?.apply({items:plan.items,joints,selected:selectedId,mode,layer,build,showOpen,layout:plan.layout});
-  },[plan.items,plan.layout,joints,selectedId,mode,layer,build,showOpen,Boolean(shared.value)]);
+    view.current?.apply({items:visibleItems,joints:visibleJoints,selected:selectedId,mode,layer,build,showOpen,lockedNode,layout:visibleHeight===null?plan.layout:null,highlight});
+  },[visibleItems,visibleJoints,plan.layout,visibleHeight,highlight,selectedId,mode,layer,build,showOpen,lockedNode,Boolean(shared.value)]);
+  const previewPoint=lockedNode??hover;
   useLayoutEffect(()=>{
-    const ghost=build && hover && ['build','move'].includes(mode) ? {...build,p:hover,id:mode==='move'?build.id:'preview'} : null;
-    view.current?.ghost(ghost,Boolean(ghost && placementError(ghost,plan.items)));
-  },[build,hover,mode,plan.items]);
+    const ghost=build && previewPoint && ['build','move'].includes(mode)
+      ? {...build,p:previewPoint,id:mode==='move'?build.id:'preview'} : null;
+    view.current?.ghost(ghost,Boolean(ghost && placementError(ghost,plan.items)),ghost?lockedNode:null);
+  },[build,previewPoint,lockedNode,mode,plan.items]);
   useLayoutEffect(()=>{
     if (saver.current.id===doc.id) saver.current.stage(plan);
   },[doc.id,plan]);
@@ -624,6 +738,15 @@ function App({initialRecord,initialInventory}) {
   },[]);
   useEffect(()=>{
     const onKey=(event)=>{
+      if (event.key.toLowerCase()==='s' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        if (!shared.value || busy || showKits || showLibrary || changing.current || event.repeat || event.isComposing) return;
+        if (event.target instanceof HTMLInputElement && event.target.closest('.rename')) {
+          flushSync(()=>event.target.blur());
+        }
+        void saveNow();
+        return;
+      }
       if (showKits || showLibrary || changing.current) return;
       if (event.target instanceof HTMLElement && (event.target.matches('input,select,textarea') || event.target.isContentEditable)) return;
       const key=event.key.toLowerCase();
@@ -631,7 +754,7 @@ function App({initialRecord,initialInventory}) {
         event.preventDefault(); editHistory(key==='y'||event.shiftKey?'redo':'undo'); return;
       }
       if (event.metaKey||event.ctrlKey||event.altKey) return;
-      if (key==='escape' && !view.current?.cancelTubeDrag()) {goMode('select'); setSelectedId(null);}
+      if (key==='escape' && !view.current?.cancelPartDrag()) {goMode('select'); setSelectedId(null);}
       if (key==='delete'||key==='backspace') {event.preventDefault(); removeSelected();}
       if (key==='r') rotate();
       if (key==='f') view.current?.fit();
@@ -643,8 +766,23 @@ function App({initialRecord,initialInventory}) {
 
   const actions={
     endpoint,clear:()=>{setSelectedId(null);setExtension(null);},change:editSelected,remove:removeSelected,
-    move:()=>{setBuild(selected);setMode('move');setHover(null);setDrawer(null);},
-    copy:()=>{setBuild({...selected,id:'copy'});setMode('build');setHover(null);setDrawer(null);setSelectedId(null);},
+    liftPanel:(delta)=>{
+      const [x,y,z]=selected.p;
+      setAssemblyHeight(null);
+      editSelected({p:[x,y+delta,z]});
+    },
+    attachSlope:(type)=>{
+      const mount=selected && angleMount(selected);
+      if (!mount) return;
+      const piece=makePart(type,mount.socket,mount.slope,newPartColor(type));
+      const invalid=placementError(piece,plan.items);
+      if (invalid || plan.items.length>=1500) return announce(invalid||'此方案最多可放置 1500 个零件。');
+      setAssemblyHeight(null);
+      commit({...plan,items:updateTube(plan.items,null,piece)});
+      setSelectedId(piece.id);
+    },
+    move:()=>{setAssemblyHeight(null);setBuild(selected);setMode('move');setHover(null);setDrawer(null);},
+    copy:()=>{setAssemblyHeight(null);setBuild({...selected,id:'copy'});setMode('build');setHover(null);setDrawer(null);setSelectedId(null);},
   };
 
   const stockAlert=stockError && <div role="alert" className="stock-error">{stockError}
@@ -654,8 +792,8 @@ function App({initialRecord,initialInventory}) {
     <Header plan={plan} saveStatus={saveStatus}
       onTitle={(name)=>{const title=name.trim()||'未命名方案'; if(title!==plan.title) commit({...plan,title});}}
       onUndo={()=>editHistory('undo')} onRedo={()=>editHistory('redo')} canUndo={!!doc.past.length} canRedo={!!doc.future.length}
-      onLibrary={openLibrary} onRetry={retrySave} busy={busy} />
-    <input type="file" ref={file} accept=".json,application/json" onChange={importFile} hidden />
+      onLibrary={openLibrary} onSave={saveNow} busy={busy} />
+    <input type="file" ref={file} accept=".json,.qdf,application/json" onChange={importFile} hidden />
     <div className="editor" inert={busy||stockBusy}>
       <Catalog stock={stock} counts={counts} thumbnails={thumbs} active={['build','move'].includes(mode)?build?.type:null} onPick={pick}
         onNew={newFile}
@@ -663,8 +801,12 @@ function App({initialRecord,initialInventory}) {
       <CanvasPanel continuous={continuous} setContinuous={setContinuous} actions={actions} extension={extension?.id===selected?.id?extension:null} onExtend={extend} selected={selected} host={host} thumbs={thumbs} error={error} available={!error} mode={mode} onMode={goMode}
         fit={()=>view.current?.fit('iso')} pickView={(pose)=>view.current?.fit(pose)}
         build={build} setBuild={setBuild} layer={layer} setLayer={setLayer} place={place}
-        manual={manual} setManual={setManual} message={message} setDrawer={setDrawer}  tubeSelected={mode==='select' && selected && parts[selected.type].group==='tube'}/>
-      <PlanPanel loose={loose} showOpen={showOpen} onToggleOpen={()=>setShowOpen(!showOpen)}
+        manual={manual} setManual={setManual} hover={hover} nodeChoice={nodeChoice} setNodeChoice={setNodeChoice} message={message} setDrawer={setDrawer}  tubeSelected={mode==='select' && selected && parts[selected.type].group==='tube'}/>
+      <PlanPanel highlight={highlight} onHighlight={setHighlight}
+        assembly={{heights:assemblyHeights,height:visibleHeight}} onAssembly={height=>{
+          goMode('select');setSelectedId(null);setAssemblyHeight(height);
+          if (matchMedia('(max-width: 740px)').matches && height!==null) setDrawer('plan');
+        }} loose={loose} showOpen={showOpen} onToggleOpen={()=>setShowOpen(!showOpen)}
         focusEnd={p=>{view.current?.focusPoint(p);setDrawer(null);}} plan={plan} joints={joints} counts={counts} thumbs={thumbs} selected={selected}
         actions={actions} visible={drawer==='plan'} onClose={()=>setDrawer(null)} stock={stock} onKits={()=>setShowKits(true)}
         onInventory={(type,n)=>{
@@ -675,8 +817,10 @@ function App({initialRecord,initialInventory}) {
         }} />
       {drawer && <button type="button" className="mobile-scrim" aria-label="关闭侧栏" onClick={()=>setDrawer(null)} />}
     </div>
-    {showLibrary && <PlanLibrary onExport={exportFile} current={doc.id} plan={plan} busy={busy} error={libraryError}
+    {showLibrary && <PlanLibrary onExportPdf={exportPdf} onExport={exportFile} current={doc.id} plan={plan} busy={busy} error={libraryError}
       onOpen={openFile} onNew={newFile} onDuplicate={duplicateFile} onImport={()=>file.current.click()}
+      qdfPreview={qdfPreview} onCancelQdf={()=>setQdfPreview(null)}
+      onConfirmQdf={()=>changeFile(()=>createPlan(qdfPreview.plan))}
       onClose={()=>setShowLibrary(false)} />}
     {showKits && <KitManager busy={stockBusy} alert={stockAlert} state={kits} summary={stock} onClose={()=>setShowKits(false)}
       onChange={kitInventory=>changeStock({inventory:loose,kitInventory})} />}

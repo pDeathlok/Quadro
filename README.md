@@ -4,27 +4,29 @@ QUADRO 搭建工坊是一个本机运行的 3D 搭建工具。你可以编辑搭
 
 ## 环境要求
 
-- Node.js 22.12 或更新版本，建议使用官方 Node.js LTS 发行包及其自带的 npm。
-- 支持 WebGL 的现代浏览器。
-- 首次安装前端依赖需要访问 npm 仓库。构建完成后可离线运行。
+- macOS、Windows 或 Linux，安装 Node.js **22.12.0 或以上**及配套 npm。打开终端运行 `node -v` 和 `npm -v` 确认两者可用。
+- 3D 编辑和多视角 PDF 导出需要支持 **WebGL 2** 的浏览器，并启用硬件加速。可用 Chrome、Edge、Firefox 或 Safari。
+- 首次安装需要访问 npm 仓库。构建完成后可离线使用，当前用户需要有方案目录的写入权限。
+- 使用 Git 克隆源码需要安装 Git，也可下载仓库 ZIP 并解压。
 
 ## 安装与启动
 
-首次克隆并启动：
+**首次启动**，在终端执行以下命令。如果已下载 ZIP，从解压后的项目根目录执行最后两行即可。
 
 ```sh
 git clone https://github.com/pDeathlok/Quadro.git
 cd Quadro
-npm --prefix frontend ci
-npm --prefix frontend run build
-node server.mjs
+npm run setup
+npm start
 ```
 
-如果已克隆项目或通过 ZIP 下载源码，请在项目根目录直接执行两条 npm 命令和启动命令。
+`npm run setup` 会按锁文件安装前端依赖并生成页面。看到终端打印工坊地址后，在同一台电脑打开 [本机工坊](http://127.0.0.1:4317/)。保持终端开启，按 Ctrl+C 停止服务。
 
-打开 [http://127.0.0.1:4317/](http://127.0.0.1:4317/)。终端中按 Ctrl+C 停止服务。macOS 上完成首次构建后，也可以双击 `启动工坊.command` 启动并打开浏览器。
+**下次启动**，在项目根目录运行 `npm start` 即可。macOS 也可以双击 `启动工坊.command`，首次会自动构建，之后直接打开工坊。
 
-服务固定监听 IPv4 回环地址 `127.0.0.1`，只接受来自本机的连接，并校验 HTTP Host。请直接使用本机地址访问。
+**更新源码后**，在根目录重新运行 `npm run setup`，重启服务并刷新页面。如果只是修改了本地前端源码，运行 `npm run build` 即可重新构建。
+
+服务监听本机 IPv4 回环地址。要通过微信分享设计，可从「方案库」导出多视角 PDF 后发送文件。
 
 ## 配置和数据
 
@@ -56,9 +58,9 @@ QUADRO_PORT=4320 QUADRO_PLANS_DIR=./local-data node server.mjs
 
 ## 开发与排查
 
-- 修改前端源码后，运行 `npm --prefix frontend run build`，然后刷新页面。修改 Node 服务代码后，重启服务。
+- 修改前端源码后，运行 `npm run build`，然后刷新页面。修改 Node 服务代码后，重启服务。
 - 首页返回 404 时，请先运行前端构建。检查 [健康接口](http://127.0.0.1:4317/api/v1/health) 是否返回 `{"app":"quadro-workshop"}`。
 - 端口被占用时，通过 `QUADRO_PORT` 指定其他端口，并在浏览器地址中使用相同的端口。
 - 用 `npm --prefix frontend audit` 检查前端依赖的已知漏洞。
 
-界面操作见 [使用说明](使用说明.md)。
+界面操作、斜接件、分层查看、物料清单和 QDF 导入见 [使用说明](使用说明.md)。

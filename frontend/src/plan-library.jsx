@@ -4,7 +4,7 @@ import { listPlans } from './plan-files.js';
 
 const date=new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short'});
 
-export function PlanLibrary({ current, plan, busy, error, onClose, onOpen, onNew, onDuplicate, onImport, onExport }) {
+export function PlanLibrary({ current, plan, busy, error, onClose, onOpen, onNew, onDuplicate, onImport, onExport, onExportPdf, qdfPreview, onCancelQdf, onConfirmQdf }) {
   const [files,setFiles]=useState(null);
   const [loadError,setLoadError]=useState('');
   const dialog=useRef(null);
@@ -34,11 +34,22 @@ export function PlanLibrary({ current, plan, busy, error, onClose, onOpen, onNew
     <div className="plan-library-tools">
       <button type="button" className="button primary" disabled={busy} onClick={onNew}><FilePlus2 />新建空白</button>
       <button type="button" className="button" disabled={busy} onClick={onDuplicate}><Copy />另存副本</button>
-      <button type="button" className="button" disabled={busy} onClick={onImport}><Upload />导入文件</button>
+      <button type="button" className="button" disabled={busy} onClick={onImport}><Upload />导入 JSON / QDF</button>
       <button type="button" className="button" disabled={busy} onClick={onExport}><Download />导出当前方案</button>
+      <button type="button" className="button" disabled={busy || !plan.items.length} onClick={onExportPdf}><Download />导出多视角 PDF</button>
     </div>
     {(error || loadError) && <p role="alert" className="plan-library-alert">{error || loadError}
       {loadError && <button type="button" className="button plain" onClick={()=>refresh()}>重试</button>}</p>}
+    {qdfPreview && <section className="stock-summary qdf-preview" aria-label="QDF 转换预览">
+      <h3>{qdfPreview.plan.title}</h3>
+      <p>可转换 {qdfPreview.plan.items.length} 个标准直管或面板。{qdfPreview.inferred>0 &&
+        '文件中的 '+qdfPreview.inferred+' 条普通接头记录将按导入后的管端重新计算。'}</p>
+      {qdfPreview.skipped.length>0 && <p>这些记录将跳过：{qdfPreview.skipped.map(([kind,count])=>kind+' × '+count).join('、')}。</p>}
+      <div className="check-actions">
+        <button type="button" className="button primary" disabled={busy} onClick={onConfirmQdf}>另存为新方案</button>
+        <button type="button" className="button" disabled={busy} onClick={onCancelQdf}>取消导入</button>
+      </div>
+    </section>}
     {files?.unreadable.length>0 && <p className="plan-library-alert">有 {files.unreadable.length} 个文件需要核查。</p>}
     <ul aria-label="已保存方案" className="plan-library-files">
       {files?.data.map((item)=>{

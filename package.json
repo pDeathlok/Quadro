@@ -1,0 +1,12 @@
+{
+  "name": "quadro-workshop",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "setup": "npm --prefix frontend ci --include=dev && npm run build",
+    "build": "npm --prefix frontend run build",
+    "start": "node server.mjs"
+  }
+}

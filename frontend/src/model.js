@@ -17,10 +17,22 @@ export function makePart(type, p, o = orientations(type)[0], color = parts[type]
   return {id:id(), type, p, o, color};
 }
 
+// Offset from the base connector to the diagonal tube start in official QDF model A0121.
+export function angleMount(piece) {
+  if (piece.type!=='wedge45' || !piece.o.startsWith('mount:')) return null;
+  const [outward,slope]=piece.o.slice(6).split(',');
+  const offset=plus(piece.p,directions[outward],20*(Math.SQRT2-1));
+  const socket=plus(offset,directions.Y,2.5456*Math.sign(directions[slope][1]));
+  return {outward,slope,socket};
+}
+
 export function partPoints(piece) {
   const part = parts[piece.type];
   const {p, o} = piece;
-  if (part.group === 'joint') return [p];
+  if (part.group === 'joint') {
+    const mount=angleMount(piece);
+    return mount?[p,mount.socket]:[p];
+  }
   if (part.group === 'tube') {
     const span=o.startsWith('shop-roof:') ? 20*Math.SQRT2 : part.length+5;
     return [p,plus(p,directions[tubeDirection(o)],span)];
@@ -77,6 +89,7 @@ export function placementError(piece, existing) {
 
 export function jointsFor(items) {
   const nodes = new Map();
+  const mounts=[];
   const node = (p) => {
     const key = pointKey(p);
     if (!nodes.has(key)) nodes.set(key, {p, arms:new Set(), manual:null});
@@ -84,7 +97,11 @@ export function jointsFor(items) {
   };
   for (const item of items) {
     const part = parts[item.type];
-    if (part.group === 'joint') node(item.p).manual = item;
+    if (part.group === 'joint') {
+      const mount=angleMount(item);
+      if (mount) mounts.push({item,...mount});
+      else node(item.p).manual = item;
+    }
     if (part.group !== 'tube') continue;
     const [a,b] = partPoints(item);
     const dir=tubeDirection(item.o);
@@ -95,13 +112,22 @@ export function jointsFor(items) {
   for (const [type, part] of Object.entries(parts)) {
     for (const pose of part.orientations ?? []) byPose.set(pose, type);
   }
+  const mounted=mounts.map(({item,outward,slope,socket})=>{
+    const base=node(item.p), port=node(socket);
+    const supported=base.arms.size>0 && !base.arms.has(outward);
+    if (supported) base.arms.add(outward);
+    const occupied=port.arms.delete(slope);
+    if (!port.arms.size && !port.manual) nodes.delete(pointKey(socket));
+    if (!base.arms.size && !base.manual) nodes.delete(pointKey(item.p));
+    return {...item,socket,manual:true,open:Number(!supported)+Number(!occupied)};
+  });
   return [...nodes.values()].map(({p,arms,manual}) => {
     const pose = signature(arms);
     const type = manual?.type ?? byPose.get(pose);
     const o = manual?.o ?? pose;
     return {id:manual?.id ?? 'auto:' + pointKey(p), p, o, type, color:manual?.color ?? 'graphite',
       manual:Boolean(manual), open:type ? [...arms].filter((arm) => !o.split(',').includes(arm)).length : arms.size};
-  });
+  }).concat(mounted);
 }
 
 export function updateTube(items, previous, tube) {
@@ -109,7 +135,7 @@ export function updateTube(items, previous, tube) {
     ? (tube ? items.map(item=>item.id===previous.id?tube:item) : items.filter(item=>item.id!==previous.id))
     : [...items,tube];
   const affected=new Set([...(previous?partPoints(previous):[]),...(tube?partPoints(tube):[])].map(pointKey));
-  const manualAtEnds=replaced.filter((item)=>parts[item.type].group==='joint' && affected.has(pointKey(item.p)));
+  const manualAtEnds=replaced.filter((item)=>parts[item.type].group==='joint' && !angleMount(item) && affected.has(pointKey(item.p)));
   if (!manualAtEnds.length) return replaced;
 
   const candidates=new Set(manualAtEnds.map((item)=>item.id));

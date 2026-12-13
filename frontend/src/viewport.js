@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { colors, directions, jointsFor, updateTube, modelBounds, orientations, panelAxes, partPoints, parts, placementError, pointKey, plus, tubeDirection } from './model.js';
+import { angleMount, colors, directions, jointsFor, updateTube, modelBounds, orientations, panelAxes, partPoints, parts, placementError, pointKey, plus, tubeDirection } from './model.js';
 import { opposite } from './part-catalog.js';
 
 const world = (point) => new T.Vector3(...point).multiplyScalar(.01);
@@ -12,7 +12,7 @@ const poses = {
   front:new T.Vector3(0,.00001,1).normalize(), right:new T.Vector3(1,.00001,0).normalize(),
 };
 
-function createLibrary() {
+export function createLibrary() {
   const meshes = {};
   const materials = new Map();
   const geometries = new Map();
@@ -26,10 +26,16 @@ function createLibrary() {
     if (!materials.has(key)) {
       const value = new T.Color(colors[color]?.[1] ?? colors.graphite[1]);
       if (style === 'selected') value.lerp(new T.Color('#53f5d9'),.42);
+      const dimmed=style==='dimmed';
+      const highlighted=style==='highlighted';
+      if (dimmed) value.set('#82909d');
+      if (highlighted) value.set('#ff7900');
+      const translucent=dimmed || style==='ghost' || style==='blocked';
       materials.set(key,new T.MeshPhongMaterial({
         color:value, shininess:55, specular:0x393c39,
-        transparent:style === 'ghost' || style === 'blocked', opacity:style === 'ghost' || style === 'blocked' ? .46 : 1,
-        depthWrite:style !== 'ghost' && style !== 'blocked',
+        emissive:highlighted ? 0xb43a00 : 0,
+        transparent:translucent, opacity:dimmed ? .14 : translucent ? .46 : 1,
+        depthWrite:!translucent,
       }));
     }
     return materials.get(key);
@@ -89,12 +95,37 @@ function createLibrary() {
   meshes.tube = (root,piece,mat) => {
     const [a,b] = partPoints(piece).map(world);
     const axis = b.clone().sub(a).normalize();
-    const trim=piece.o.startsWith('shop-roof:') ? (a.distanceTo(b)-.25)/2 : .023;
+    const trim=piece.o.startsWith('shop-roof:') ? (a.distanceTo(b)-.25)/2 : .025;
     cylinder(root,a.addScaledVector(axis,trim),b.addScaledVector(axis,-trim),.0245,mat,true);
   };
 
   meshes.joint = (root,piece,mat) => {
     const center = world(piece.p);
+    const mount=angleMount(piece);
+    if (mount) {
+      const bend=geometry('mount:'+piece.o,()=>{
+        const origin=new T.Vector3();
+        const out=new T.Vector3(...directions[mount.outward]);
+        const slope=new T.Vector3(...directions[mount.slope]);
+        const end=world(mount.socket).sub(center).addScaledVector(slope,.025);
+        const curve=new T.CubicBezierCurve3(
+          origin.addScaledVector(out,.022),out.clone().multiplyScalar(.13),
+          end.clone().addScaledVector(slope,-.05),end,
+        );
+        return new T.TubeGeometry(curve,24,.0245,16,false);
+      });
+      addMesh(root,bend,mat).position.copy(center);
+      return;
+    }
+    if (piece.type==='j2corner') {
+      const elbow=geometry('elbow:'+piece.o,()=>{
+        const [from,to]=piece.o.split(',').map(arm=>new T.Vector3(...directions[arm]).multiplyScalar(.025));
+        const curve=new T.QuadraticBezierCurve3(from,new T.Vector3(),to);
+        return new T.TubeGeometry(curve,12,.0245,16,false);
+      });
+      addMesh(root,elbow,mat).position.copy(center);
+      return;
+    }
     const core = addMesh(root,geometry('hub',() => new RoundedBoxGeometry(.052,.052,.052,4,.011)),mat);
     core.position.copy(center);
     for (const arm of piece.o.split(',').filter(Boolean)) {
@@ -149,7 +180,7 @@ function createLibrary() {
   };
 }
 
-function lighting(scene, shadow) {
+export function lighting(scene, shadow) {
   scene.add(new T.HemisphereLight(0xffffff,0x8191a4,2.12));
   const key = new T.DirectionalLight(0xfff7e9,2.1);
   key.position.set(-2,4,3);
@@ -310,7 +341,7 @@ export class Viewport {
       button.hidden=true;
       return button;
     };
-    this.heightHandle=makeHandle('↕','调整管子高度','tube-height-handle');
+    this.heightHandle=makeHandle('↕','拖动调整高度','tube-height-handle');
     this.endpointHandles=['A','B'].map((end)=>makeHandle(end,'拖动端点 '+end+' 改变方向','tube-endpoint-handle'));
     this.endpointMenu=document.createElement('div');
     this.endpointMenu.className='endpoint-menu';
@@ -368,7 +399,14 @@ export class Viewport {
     this.anchors = new T.Group();
     this.openMarkers=new T.Group();
     this.guides=new T.Group();
-    this.scene.add(this.model,this.preview,this.anchors,this.openMarkers,this.guides);
+    this.nodeGuide=new T.Line(
+      new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(9),3)),
+      new T.LineDashedMaterial({color:0x006b83,dashSize:.034,gapSize:.021,depthTest:false,depthWrite:false}),
+    );
+    this.nodeGuide.visible=false;
+    this.nodeGuide.frustumCulled=false;
+    this.nodeGuide.renderOrder=11;
+    this.scene.add(this.model,this.preview,this.anchors,this.openMarkers,this.guides,this.nodeGuide);
     this.warnMat=new T.MeshBasicMaterial({color:0xc85a10,depthTest:false,depthWrite:false});
     this.dotGeo = new T.SphereGeometry(.0105,12,8);
     this.dotMat = new T.MeshBasicMaterial({color:0x12b197,transparent:true,opacity:.78,depthTest:false,depthWrite:false});
@@ -392,32 +430,37 @@ export class Viewport {
     const listen = (target,type,fn) => target.addEventListener(type,fn,{signal:this.events.signal,capture:true});
     const on = (type,fn) => listen(canvas,type,fn);
     on('pointerdown',(event) => {
-      if (event.button===0 && event.isPrimary && this.selectedTube) {
+      if (event.button===0 && event.isPrimary && this.data.mode==='select') {
         const hit=this.hit(event);
-        if (hit?.object.userData.id===this.selectedTube.id && this.beginTubeDrag(event,event.shiftKey?'height':'plane',hit.point)) return;
+        const part=hit && this.data.items.find(item=>item.id===hit.object.userData.id);
+        if (part && (parts[part.type].group==='panel' || part.id===this.selectedPart?.id)) {
+          if (this.beginPartDrag(event,event.shiftKey?'height':'plane',hit.point,null,part)) return;
+        }
       }
       this.start={x:event.clientX,y:event.clientY,id:event.pointerId,button:event.button};
     });
     on('pointermove',(event) => {
-      if (this.drag) {this.updateTubeDrag(event); return;}
-      if (!event.buttons && this.selectedTube) {
-        canvas.style.cursor=this.hit(event)?.object.userData.id===this.selectedTube.id?'grab':'';
+      if (this.drag) {this.updatePartDrag(event); return;}
+      if (!event.buttons && this.selectedPart) {
+        canvas.style.cursor=this.hit(event)?.object.userData.id===this.selectedPart.id?'grab':'';
       }
-      if (event.buttons || !['build','move'].includes(this.data.mode)) return;
-      const point = this.locate(event);
+      if (event.buttons || this.data.lockedNode || !['build','move'].includes(this.data.mode)) return;
+      const {point}=this.locate(event);
       this.callbacks.hover(point);
     });
     on('pointerleave',() => {canvas.style.cursor=''; this.callbacks.hover(null);});
-    on('pointercancel',(event) => {this.start=null; if(this.drag?.pointer===event.pointerId) this.cancelTubeDrag();});
-    on('lostpointercapture',(event) => {if(this.drag?.pointer===event.pointerId) this.cancelTubeDrag();});
+    on('pointercancel',(event) => {this.start=null; if(this.drag?.pointer===event.pointerId) this.cancelPartDrag();});
+    on('lostpointercapture',(event) => {if(this.drag?.pointer===event.pointerId) this.cancelPartDrag();});
     on('pointerup',(event) => {
-      if (this.finishTubeDrag(event)) return;
+      if (this.finishPartDrag(event)) return;
       const start = this.start;
       this.start = null;
       if (!start || event.pointerId !== start.id || start.button !== 0
         || Math.hypot(event.clientX-start.x,event.clientY-start.y)>6 || this.data.mode === 'pan') return;
       if (['build','move'].includes(this.data.mode)) {
-        this.callbacks.place(this.locate(event));
+        const {point,nodes}=this.locate(event);
+        if (nodes.length && this.data.build && parts[this.data.build.type].group==='tube') this.callbacks.lockNodes(nodes);
+        else if (!this.data.lockedNode) this.callbacks.place(point);
       } else {
         const hit = this.hit(event);
         this.callbacks.select(hit?.object.userData.id ?? null);
@@ -426,12 +469,12 @@ export class Viewport {
     on('contextmenu',(event) => event.preventDefault());
     this.handles.forEach((handle,index)=>{
       listen(handle,'pointerdown',(event)=>{
-        if (event.button===0 && event.isPrimary) this.beginTubeDrag(event,index===2?'height':'endpoint',null,index);
+        if (event.button===0 && event.isPrimary) this.beginPartDrag(event,index===2?'height':'endpoint',null,index);
       });
-      listen(handle,'pointermove',(event)=>this.updateTubeDrag(event));
-      listen(handle,'pointerup',(event)=>this.finishTubeDrag(event));
+      listen(handle,'pointermove',(event)=>this.updatePartDrag(event));
+      listen(handle,'pointerup',(event)=>this.finishPartDrag(event));
       for (const type of ['pointercancel','lostpointercapture']) {
-        listen(handle,type,(event)=>{if(this.drag?.pointer===event.pointerId) this.cancelTubeDrag();});
+        listen(handle,type,(event)=>{if(this.drag?.pointer===event.pointerId) this.cancelPartDrag();});
       }
     });
     this.endpointHandles.forEach((handle,i)=>listen(handle,'keydown',event=>{
@@ -439,12 +482,12 @@ export class Viewport {
       event.preventDefault(); this.activeEnd=i; this.draw(); this.endpointMenu.querySelector('button:not([hidden])')?.focus();
     }));
     listen(this.heightHandle,'keydown',(event)=>{
-      if (!this.selectedTube || !['ArrowUp','ArrowDown'].includes(event.key)) return;
+      if (!this.selectedPart || !['ArrowUp','ArrowDown'].includes(event.key)) return;
       event.preventDefault();
-      const piece=this.selectedTube;
+      const piece=this.selectedPart;
       const p=[...piece.p];
       p[1]+=event.key==='ArrowUp'?5:-5;
-      this.callbacks.moveTube(piece.id,{p});
+      this.callbacks.movePart(piece.id,{p});
     });
   }
 
@@ -453,8 +496,7 @@ export class Viewport {
     return this.ray.intersectObjects(this.model.children,true)[0];
   }
 
-  beginTubeDrag(event, kind, hitPoint, endIndex) {
-    const tube=this.selectedTube;
+  beginPartDrag(event, kind, hitPoint, endIndex, tube=this.selectedPart) {
     if (!tube || this.drag) return false;
     const plane=hitPoint && Math.abs(this.ray.ray.direction.y)>.15
       ? new T.Plane(up,-hitPoint.y) : null;
@@ -486,7 +528,7 @@ export class Viewport {
     return true;
   }
 
-  updateTubeDrag(event) {
+  updatePartDrag(event) {
     const drag=this.drag;
     if (!drag || drag.pointer!==event.pointerId) return;
     const dx=event.clientX-drag.x, dy=event.clientY-drag.y;
@@ -495,13 +537,13 @@ export class Viewport {
     this.host.classList.add('tube-dragging');
     for (const part of drag.originals) part.visible=false;
 
-    const piece=drag.turn?this.rotatedTube(drag,dx,dy):this.translatedTube(drag,event,dx,dy);
+    const piece=drag.turn?this.rotatedTube(drag,dx,dy):this.translatedPart(drag,event,dx,dy);
     if (piece.o===drag.piece.o && piece.p.every((value,i)=>value===drag.piece.p[i]) && this.preview.children.length) return;
     drag.piece=piece;
     this.ghost(piece,Boolean(placementError(piece,this.data.items)));
   }
 
-  translatedTube(drag,event,dx,dy) {
+  translatedPart(drag,event,dx,dy) {
     let delta;
     if (drag.kind==='height') delta=new T.Vector3(0,-dy*drag.units,0);
     else if (drag.plane) {
@@ -514,6 +556,11 @@ export class Viewport {
     }
     const raw=drag.tube.p.map((origin,i)=>origin+delta.getComponent(i)*100);
     const p=raw.map(n=>Math.round(n/5)*5);
+    if (parts[drag.tube.type].group==='panel') {
+      if (drag.kind==='height') return {...drag.tube,p:[drag.tube.p[0],Math.max(0,p[1]),drag.tube.p[2]]};
+      p[1]=drag.tube.p[1];
+      return {...drag.tube,p};
+    }
     return this.snapTube({...drag.tube,p},event.pointerType,drag.kind,raw);
   }
 
@@ -527,7 +574,7 @@ export class Viewport {
         if (delta.some((n,i)=>Math.abs(n)>10 || (kind==='height' && i!==1 && n!==0))) continue;
         const distance=Math.hypot(...delta);
         if (distance>10 || this.screenPoint(end).distanceTo(this.screenPoint(target))>limit || distance>=best) continue;
-        const candidate={...piece,p:plus(raw,delta).map(Math.round)};
+        const candidate={...piece,p:plus(raw,delta)};
         if (placementError(candidate,this.data.items)) continue;
         best=distance; result=candidate;
       }
@@ -596,19 +643,20 @@ export class Viewport {
     return piece;
   }
 
-  finishTubeDrag(event) {
+  finishPartDrag(event) {
     if (!this.drag || this.drag.pointer!==event.pointerId) return false;
-    this.updateTubeDrag(event);
+    this.updatePartDrag(event);
     const {tube,piece,moved,endIndex,kind}=this.drag;
-    this.cancelTubeDrag();
+    this.cancelPartDrag();
+    if (parts[tube.type].group==='panel') this.callbacks.select(tube.id);
     if (!moved && kind==='endpoint') {this.activeEnd=endIndex; this.draw();}
     if (moved && (piece.o!==tube.o || piece.p.some((value,i)=>value!==tube.p[i]))) {
-      this.callbacks.moveTube(tube.id,{p:piece.p,o:piece.o});
+      this.callbacks.movePart(tube.id,{p:piece.p,o:piece.o});
     }
     return true;
   }
 
-  cancelTubeDrag() {
+  cancelPartDrag() {
     if (!this.drag) return false;
     const {target,pointer,originals}=this.drag;
     this.drag=null;
@@ -624,13 +672,15 @@ export class Viewport {
   }
 
   updateTubeHandles() {
-    const piece=this.drag?.piece ?? this.selectedTube;
+    const piece=this.drag?.piece ?? this.selectedPart;
     this.endpointMenu.hidden=!piece || this.activeEnd==null || !!this.drag;
     if (!piece) {
       for (const handle of this.handles) handle.hidden=true;
       return;
     }
-    const [a,b]=partPoints(piece).map((p)=>this.screenPoint(p));
+    const corners=partPoints(piece).map(p=>this.screenPoint(p));
+    const panel=parts[piece.type].group==='panel';
+    const a=corners[0], b=corners[panel?3:1];
     const height=a.clone().add(b).multiplyScalar(.5).add(new T.Vector2(31,-27));
     if (a.distanceTo(b)<30) {a.x-=14; b.x+=14;}
     if (!this.endpointMenu.hidden) {
@@ -642,7 +692,7 @@ export class Viewport {
     this.handles.forEach((handle,index)=>{
       const {x,y}=[a,b,height][index];
       const outside=x<0 || x>this.width || y<0 || y>this.height;
-      handle.hidden=outside && this.drag?.target!==handle;
+      handle.hidden=(panel && index<2) || (outside && this.drag?.target!==handle);
       if (handle.hidden) return;
       const inset=index===2?22:14;
       handle.style.left=Math.max(inset,Math.min(x,this.width-inset))+'px';
@@ -671,7 +721,9 @@ export class Viewport {
   }
 
   fit(pose) {
-    const {min,max} = modelBounds(this.data.items);
+    const {items,build,lockedNode}=this.data;
+    const visible=build && lockedNode ? [...items,{...build,p:lockedNode}] : items;
+    const {min,max} = modelBounds(visible);
     const center = world(min).add(world(max)).multiplyScalar(.5);
     const isCentral=['central-shop-v2','central-shop-v3'].includes(this.data.layout);
     const isShop=isCentral || this.data.layout==='shop-climb-2x2';
@@ -710,19 +762,22 @@ export class Viewport {
   apply(data) {
     const {items,joints,selected,mode,layer} = data;
     const old = this.data;
-    if (this.drag && (old.items!==items || old.selected!==selected || old.mode!==mode)) this.cancelTubeDrag();
+    if (this.drag && (old.items!==items || old.selected!==selected || old.mode!==mode)) this.cancelPartDrag();
     if (old.items!==items || old.selected!==selected || old.mode!==mode) this.activeEnd=null;
     this.data=data;
-    this.selectedTube=mode==='select' ? items.find(item=>item.id===selected && parts[item.type].group==='tube') : null;
-    if (!this.selectedTube) this.renderer.domElement.style.cursor='';
+    this.selectedPart=mode==='select' ? items.find(item=>item.id===selected && ['tube','panel'].includes(parts[item.type].group)) : null;
+    if (!this.selectedPart) this.renderer.domElement.style.cursor='';
     this.controls.mouseButtons.LEFT=mode === 'pan' ? T.MOUSE.PAN : T.MOUSE.ROTATE;
     this.controls.touches.ONE=mode === 'pan' ? T.TOUCH.PAN : T.TOUCH.ROTATE;
 
-    if (old.items !== items || old.selected !== selected) {
+    if (old.items !== items || old.joints !== joints || old.selected !== selected || old.highlight !== data.highlight) {
       this.model.clear();
-      const activeJoints = new Map(joints.map((joint) => [pointKey(joint.p),joint]));
+      const activeJoints = new Map(joints.map((joint) => [pointKey(joint.socket??joint.p),joint]));
+      const styleFor=piece=>data.highlight
+        ? (piece.type===data.highlight?'highlighted':'dimmed')
+        : (piece.id===selected?'selected':'');
       for (const item of items) if (parts[item.type].group !== 'joint') {
-        const style = item.id === selected ? 'selected' : '';
+        const style = styleFor(item);
         const mesh = this.library.make(item,style);
         this.model.add(mesh);
         if (parts[item.type].group === 'tube') {
@@ -732,13 +787,13 @@ export class Viewport {
         }
       }
       for (const joint of joints) if (joint.type) {
-        this.model.add(this.library.make(joint,joint.id === selected ? 'selected' : ''));
+        this.model.add(this.library.make(joint,styleFor(joint)));
       }
       this.points = [...new Map(items.flatMap(partPoints).map((p)=>[pointKey(p),p])).values()];
     }
 
     if (old.items!==items || old.build!==data.build || old.mode!==mode || old.selected!==selected) {
-      const ignored=mode==='move'?data.build?.id:this.selectedTube?.id;
+      const ignored=mode==='move'?data.build?.id:this.selectedPart?.id;
       const others=items.filter(item=>item.id!==ignored);
       this.targets=[...new Map(others.filter(item=>parts[item.type].group!=='panel').flatMap(partPoints).map(p=>[pointKey(p),p])).values()];
       this.placementPoints=[...new Map(others.flatMap(partPoints).map(p=>[pointKey(p),p])).values()];
@@ -788,7 +843,17 @@ export class Viewport {
     this.preview.clear();
   }
 
-  ghost(piece, blocked) {
+  ghost(piece, blocked, lockedNode) {
+    this.nodeGuide.visible=Boolean(lockedNode);
+    if (lockedNode) {
+      const [x,y,z]=lockedNode;
+      const positions=this.nodeGuide.geometry.getAttribute('position');
+      positions.setXYZ(0,x/100,y/100,z/100);
+      positions.setXYZ(1,x/100,0,z/100);
+      positions.setXYZ(2,x/100,0,0);
+      positions.needsUpdate=true;
+      this.nodeGuide.computeLineDistances();
+    }
     this.clearGhost();
     if (piece) {
       this.preview.add(this.library.make(piece,blocked ? 'blocked' : 'ghost'));
@@ -817,7 +882,8 @@ export class Viewport {
       if (disconnects) notes.push('橙色点将断开');
       if (notes.length) {this.feedback.textContent=notes.join(' · ');this.feedback.hidden=false;}
       const dot = new T.Mesh(this.dotGeo,this.activeDotMat);
-      dot.position.copy(world(piece.p)); dot.renderOrder=10;
+      dot.position.copy(world(piece.p)); dot.renderOrder=13;
+      if (lockedNode) dot.scale.setScalar(2.5);
       this.preview.add(dot);
     }
     this.draw();
@@ -831,28 +897,27 @@ export class Viewport {
 
   locate(event) {
     this.setRay(event);
-    let nearest = null;
-    let distance = Infinity;
-    let depth = 1;
+    const {build,items}=this.data;
+    const tube=build && parts[build.type].group==='tube';
+    const near=[];
     for (const point of this.placementPoints ?? []) {
-      const projected = world(point).project(this.camera);
-      const dx = (projected.x-this.pointer.x)*this.width/2;
-      const dy = (projected.y-this.pointer.y)*this.height/2;
-      const d = Math.hypot(dx,dy);
-      if (d < (event.pointerType === 'touch' ? 27 : 18) && projected.z < 1 &&
-          (d < distance-1 || (Math.abs(d-distance)<1 && projected.z < depth))) {
-        nearest=point; distance=d; depth=projected.z;
+      const projected=world(point).project(this.camera);
+      const dx=(projected.x-this.pointer.x)*this.width/2;
+      const dy=(projected.y-this.pointer.y)*this.height/2;
+      const distance=Math.hypot(dx,dy);
+      if (distance<(event.pointerType==='touch'?27:18) && projected.z>=-1 && projected.z<1) {
+        near.push({point,distance,depth:projected.z});
       }
     }
-    if (nearest && (this.data.build && parts[this.data.build.type].group==='tube')) {
-      const piece={...this.data.build,p:nearest};
-      if (!placementError(piece,this.data.items)) return nearest;
-    } else if (nearest) return nearest;
-    const groundPoint = this.ray.ray.intersectPlane(this.groundPlane,new T.Vector3());
-    if (!groundPoint) return [0,this.data.layer,0];
-    const p=groundPoint.toArray().map(v=>Math.round(v*20)*5);
-    const build=this.data.build;
-    return build && parts[build.type].group==='tube' ? this.snapTube({...build,p},event.pointerType).p : p;
+    near.sort((a,b)=>a.distance-b.distance || a.depth-b.depth);
+    if (near.length) {
+      const primary=tube?near.find(candidate=>!placementError({...build,p:candidate.point},items))??near[0]:near[0];
+      const nodes=near.filter(candidate=>candidate!==primary).map(candidate=>candidate.point);
+      return {point:primary.point,nodes:[primary.point,...nodes]};
+    }
+    const hit=this.ray.ray.intersectPlane(this.groundPlane,new T.Vector3());
+    const p=hit?hit.toArray().map(value=>Math.round(value*20)*5):[0,this.data.layer,0];
+    return {point:tube?this.snapTube({...build,p},event.pointerType).p:p,nodes:[]};
   }
 
   draw() {
@@ -868,6 +933,8 @@ export class Viewport {
     this.controls.dispose();
     this.library.dispose();
     this.dotGeo.dispose();
+    this.nodeGuide.geometry.dispose();
+    this.nodeGuide.material.dispose();
     this.dotMat.dispose();
     this.activeDotMat.dispose();
     this.warnMat.dispose();

@@ -47,7 +47,7 @@ export function fileAutosave(record,onStatus) {
         revision=updated.revision;
         saved=next;
       } catch (error) {
-        onStatus(error.code==='plan_conflict'?'文件已被更新':'保存失败 · 点击重试');
+        onStatus(error.code==='plan_conflict'?'文件已被更新':'保存失败 · 请重试');
         throw error;
       }
     }
