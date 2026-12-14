@@ -1,3 +1,4 @@
+import { fittingKey, roundTextileFolds } from './qdf-fittings.js';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -6,8 +7,8 @@ import {
   Maximize, MousePointer2, Move3D, Package2, Pencil, Plus, Redo2, Save, Trash2, Undo2, X,
 } from 'lucide-react';
 import {
-  angleMount, colors, common, emptyPlan, jointsFor, makePart, orientations, parts,
-  panelAxes, partPoints, placementError, replaceTube, tubeDirection, updateTube, usageFor, validatePlan,
+  angleMount, colors, common, emptyPlan, jointsFor, makePart, maxPlanRecords, mountBaseError, orientations, parts,
+  checkImportedFittings, panelAxes, partPoints, placementError, replaceTube, tubeDirection, updateTube, usageFor, validatePlan,
 } from './model.js';
 import { Viewport } from './viewport.js';
 import { KitManager } from './kit-manager.jsx';
@@ -16,6 +17,7 @@ import { ChooseInventory } from './shared-inventory.jsx';
 import { PlanLibrary } from './plan-library.jsx';
 import { createPlan, fileAutosave, lastActivePlan, listPlans, loadPlan, loadInventory, saveInventory, rememberPlan } from './plan-files.js';
 import { inventoryPartName, readKitInventory, shortageFor, summarizeInventory } from './kit-inventory.js';
+import { inventoryNames } from './kit-catalog.js';
 import { previewQdf } from './qdf-import.js';
 import './style.css';
 
@@ -165,6 +167,7 @@ function Orientation({ type, value, onChange }) {
   const kind=parts[type].group;
   const groups=new Map();
   for (const option of orientations(type)) {
+    if (type==='wedge45' && !option.startsWith('mount:') && option!==value) continue;
     const diag=kind==='tube' ? !Object.hasOwn(axisLabels,tubeDirection(option))
       : kind==='panel' ? option.includes('/') : option.split(',').some((key)=>!Object.hasOwn(axisLabels,key));
     const group=option.startsWith('mount:')?'带偏移的 45° 斜接件':option.startsWith('shop-roof:')?'旧版屋顶试配':diag?'45° 斜放':'直向';
@@ -195,13 +198,15 @@ function PositionFields({ defaultPosition, onSave, action, onCancel }) {
 
 function AngleMountTools({ mount, onAttach }) {
   const [type,setType]=useState('t35');
+  const [adjustment,setAdjustment]=useState('0');
   return <div className="precision">
     <p>斜管插口 ({formatPoint(mount.socket)}) cm</p>
     <div className="check-actions">
       <select aria-label="斜管长度" value={type} onChange={event=>setType(event.target.value)}>
-        {['t15','t25','t35'].map(key=><option key={key} value={key}>{parts[key].length} cm</option>)}
+        {['t10','t15','t20','t25','t35','t52','t75'].map(key=><option key={key} value={key}>{parts[key].length} cm</option>)}
       </select>
-      <button type="button" className="button" onClick={()=>onAttach(type)}>接入斜管</button>
+      <label>模型补偿（cm）<input type="number" step="any" value={adjustment} onChange={e=>setAdjustment(e.target.value)} /></label>
+      <button type="button" className="button" onClick={()=>onAttach(type,Number(adjustment))}>接入斜管</button>
     </div>
   </div>;
 }
@@ -216,7 +221,7 @@ function Inspector({ selected, actions }) {
       <IconButton icon={X} label="取消选择" className="plain" onClick={actions.clear} /></div>
     {mount && <><p>基座 ({formatPoint(selected.p)}) cm</p>
       <AngleMountTools key={selected.id} mount={mount} onAttach={actions.attachSlope} /></>}
-    {points && <p>管件标称 {parts[selected.type].length} cm<br />A ({formatPoint(points[0])}) · B ({formatPoint(points[1])}) cm</p>}
+    {points && <p>管件标称 {parts[selected.type].length} cm{selected.lengthAdjustment ? ` · 模型补偿 ${formatPoint([selected.lengthAdjustment])} cm` : ''}<br />A ({formatPoint(points[0])}) · B ({formatPoint(points[1])}) cm</p>}
     {selected.id.startsWith('auto:') ? <p>由管端方向自动匹配。移动或删除直管时会重新计算。</p> : <>
       <Swatches value={selected.color} onChange={(color)=>actions.change({color})} />
       <details className="precision"><summary>精确调整</summary>
@@ -249,6 +254,9 @@ function ShopLayout() {
 function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, counts, thumbs, selected, actions, visible, onClose, onInventory, stock, onKits, highlight, onHighlight, assembly, onAssembly }) {
   const [tab,setTab] = useState('usage');
   const [shortOnly,setShortOnly]=useState(false);
+  const [accessory,setAccessory]=useState('tubeScrew');
+  const folds=useMemo(()=>roundTextileFolds(plan.fittings??[]),[plan.fittings]);
+  const fittingIssues=useMemo(()=>checkImportedFittings(plan),[plan]);
   const usedRows=Object.entries(counts).map(([type,used])=>{
     const external=Boolean(parts[type]?.external);
     const short=external?0:!stock.boxCount && !Object.hasOwn(stock.total,type)?null:shortageFor(type,used,stock);
@@ -257,7 +265,7 @@ function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, coun
   }).sort((a,b)=>(b.short??0)-(a.short??0));
   const shortageCount=usedRows.filter(row=>row.short>0).length;
   const unknownCount=usedRows.filter(row=>row.short===null).length;
-  const stockKeys=[...new Set([...Object.keys(parts),...Object.keys(stock.total)])].filter(type=>!parts[type]?.external);
+  const stockKeys=[...new Set([...Object.keys(inventoryNames),...Object.keys(counts),...Object.keys(stock.total),...Object.keys(plan.accessories??{})])].filter(type=>!parts[type]?.external);
   const rows=tab==='usage' ? usedRows.filter(row=>!shortOnly||row.short>0) :
     stockKeys.map(type=>({type,name:inventoryPartName(type),total:stock.total[type]??(stock.boxCount&&!stock.incomplete?0:undefined)}));
   const openEnds = joints.reduce((sum,joint)=>sum+joint.open,0);
@@ -268,8 +276,22 @@ function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, coun
       <button type="button" className={tab==='inventory'?'active':''} aria-pressed={tab==='inventory'} onClick={()=>setTab('inventory')}>我的库存</button>
     </div>
     <div className="side-scroll">
+      {tab==='usage' && fittingIssues.length>0 && <details className="stock-summary"><summary>配件安装待核（{fittingIssues.length}）</summary>
+        <ul>{fittingIssues.map((issue,i)=><li key={i}>{issue}</li>)}</ul></details>}
       {tab==='usage' && <Inspector selected={selected} actions={actions} />}
       {tab==='usage' && plan.layout==='shop-climb-2x2' && <ShopLayout />}
+      {tab==='usage' && <details className="stock-summary"><summary>登记附加配件用量</summary>
+        {!!plan.fittings?.length && <p>QDF 配件已计入用量。这里只填额外数量。</p>}
+        <form className="check-actions" onSubmit={event=>{
+          event.preventDefault();
+          actions.setAccessory(accessory,Number(new FormData(event.currentTarget).get('quantity')));
+        }}>
+          <select aria-label="附加配件" value={accessory} onChange={e=>setAccessory(e.target.value)}>
+            {stockKeys.filter(key=>!parts[key]).map(key=><option key={key} value={key}>{inventoryPartName(key)}</option>)}
+          </select>
+          <input key={accessory+':'+(plan.accessories?.[accessory]??0)} aria-label="方案用量" name="quantity" type="number" min="0" max="9999" required defaultValue={plan.accessories?.[accessory]??0}/>
+          <button className="button">应用用量</button>
+        </form></details>}
       {tab==='usage' && !!usedRows.length && <section className="stock-summary" aria-label="用量核对">
         <p>{shortageCount?shortageCount+' 种零件缺货':unknownCount?'库存待核对':'已登记库存覆盖当前用量'}
           {!!shortageCount && !!unknownCount && ' · '+unknownCount+' 种待核对'}</p>
@@ -300,7 +322,7 @@ function PlanPanel({ loose, showOpen, onToggleOpen, focusEnd, plan, joints, coun
           const inBox=stock.fromKits[type]??0;
           return <li key={type} aria-label={tab==='inventory'?name+'库存':undefined}>
             <div className="small-thumb">{parts[type] ? <Thumbnail type={type} thumbnails={thumbs} /> : <InventoryAccessory type={type} />}</div>
-            {tab==='usage'
+            {tab==='usage' && (parts[type] || plan.fittings?.some(f=>fittingKey(f,folds)===type))
               ? <button type="button" className="part-name usage-focus" aria-pressed={highlight===type}
                   onClick={()=>onHighlight(highlight===type?null:type)}>{name}</button>
               : <span className="part-name">{name}</span>}
@@ -431,8 +453,8 @@ function App({initialRecord,initialInventory}) {
   const view=useRef(null);
   const callbacks=useRef({});
   const timer=useRef();
-  const joints=useMemo(()=>jointsFor(plan.items),[plan.items]);
-  const counts=useMemo(()=>usageFor(plan.items,joints),[plan.items,joints]);
+  const joints=useMemo(()=>jointsFor(plan.items,plan.fittings),[plan.items,plan.fittings]);
+  const counts=useMemo(()=>usageFor(plan.items,joints,plan.accessories,plan.fittings),[plan.items,joints,plan.accessories,plan.fittings]);
   const [shared,setShared]=useState(initialInventory);
   const [stockBusy,setStockBusy]=useState(false);
   const [stockError,setStockError]=useState('');
@@ -441,9 +463,10 @@ function App({initialRecord,initialInventory}) {
   const [showOpen,setShowOpen]=useState(false);
   const [highlight,setHighlight]=useState(null);
   const [assemblyHeight,setAssemblyHeight]=useState(null);
-  const assemblyHeights=useMemo(()=>[...new Set(plan.items.map(installHeight))].sort((a,b)=>a-b),[plan.items]);
+  const assemblyHeights=useMemo(()=>[...new Set([...plan.items.map(installHeight),...(plan.fittings??[]).map(f=>Math.round(f.p[1]*100)/100)])].sort((a,b)=>a-b),[plan.items,plan.fittings]);
   const visibleHeight=assemblyHeight===null?null:assemblyHeights.findLast(height=>height<=assemblyHeight)??assemblyHeights[0]??null;
   const visibleItems=useMemo(()=>visibleHeight===null?plan.items:plan.items.filter(piece=>installHeight(piece)<=visibleHeight),[plan.items,visibleHeight]);
+  const visibleFittings=useMemo(()=>visibleHeight===null?plan.fittings:plan.fittings?.filter(f=>Math.round(f.p[1]*100)/100<=visibleHeight),[plan.fittings,visibleHeight]);
   const visibleJoints=useMemo(()=>visibleHeight===null?joints:
     joints.filter(piece=>Math.round(piece.p[1]*100)/100<=visibleHeight),[joints,visibleHeight]);
   const [continuous,setContinuous]=useState(false);
@@ -509,11 +532,14 @@ function App({initialRecord,initialInventory}) {
     setSelectedId(null); setMode('build'); setHover(null); setDrawer(null);
   }
 
+  const capacityError=plan.items.length+(plan.fittings?.length??0)>=maxPlanRecords
+    ? '方案已达 '+maxPlanRecords+' 条零件记录上限。' : '';
+
   function place(p) {
     if (!build || !p) return;
     const adding=mode!=='move';
-    const piece=adding ? makePart(build.type,p,build.o,build.color) : {...build,p};
-    const invalid=adding && plan.items.length>=1500 ? '此方案最多可放置 1500 个零件。' : placementError(piece,plan.items);
+    const piece={...build,p,id:adding?makePart(build.type,p).id:build.id};
+    const invalid=(adding && capacityError) || placementError(piece,plan.items) || mountBaseError(piece,plan.items);
     if (invalid) return announce(invalid);
     const items=adding?(parts[piece.type].group==='tube'?updateTube(plan.items,null,piece):[...plan.items,piece])
       : parts[piece.type].group==='tube'?replaceTube(plan.items,piece)
@@ -533,7 +559,7 @@ function App({initialRecord,initialInventory}) {
     if (!item || item.id.startsWith('auto:')) return;
     const updated={...item,...changes};
     if (JSON.stringify(updated)===JSON.stringify(item)) return;
-    const invalid=placementError(updated,plan.items);
+    const invalid=placementError(updated,plan.items) || mountBaseError(updated,plan.items);
     if (invalid) return announce(invalid);
     const items=parts[updated.type].group==='tube' && (changes.p || changes.o)
       ?replaceTube(plan.items,updated):plan.items.map((item)=>item.id===updated.id?updated:item);
@@ -555,7 +581,7 @@ function App({initialRecord,initialInventory}) {
   function rotate() {
     const piece=['build','move'].includes(mode) ? build : selected;
     if (!piece || piece.id.startsWith('auto:')) return;
-    const options=orientations(piece.type);
+    const options=orientations(piece.type).filter(o=>piece.type!=='wedge45' || o.startsWith('mount:'));
     const o=options[(options.indexOf(piece.o)+1)%options.length];
     if (mode==='select') editSelected({o});
     else setBuild({...piece,o});
@@ -667,11 +693,11 @@ function App({initialRecord,initialInventory}) {
     const points=partPoints(selected);
     if (action==='stand') {
       const pivot=points[1-end];
-      const p=end?pivot:[pivot[0],pivot[1]+parts[selected.type].length+5,pivot[2]];
+      const p=end?pivot:[pivot[0],pivot[1]+Math.hypot(...points[1].map((n,i)=>n-points[0][i])),pivot[2]];
       editSelected({p,o:end?'Y':'-Y'}); return;
     }
     const labels={X:'向右 +X','-X':'向左 −X',Y:'向上','-Y':'向下',Z:'向前 +Z','-Z':'向后 −Z'};
-    const options=Object.entries(labels).filter(([o])=>!placementError({...selected,id:'preview:extension',p:points[end],o},plan.items));
+    const options=Object.entries(labels).filter(([o])=>!placementError(makePart(selected.type,points[end],o),plan.items));
     if (!options.length) return announce('这个端点没有可延伸的方向。');
     setExtension({id:selected.id,end,options});
   }
@@ -679,7 +705,7 @@ function App({initialRecord,initialInventory}) {
     if (o && extension && selected?.id===extension.id) {
       const piece=makePart(selected.type,partPoints(selected)[extension.end],o,newPartColor(selected.type));
       const invalid=placementError(piece,plan.items);
-      if (invalid || plan.items.length>=1500) return announce(invalid||'此方案最多可放置 1500 个零件。');
+      if (invalid || capacityError) return announce(invalid||capacityError);
       commit({...plan,items:updateTube(plan.items,null,piece)});
       setSelectedId(piece.id);
     }
@@ -713,13 +739,13 @@ function App({initialRecord,initialInventory}) {
     }
   },[Boolean(shared.value)]);
   useLayoutEffect(()=>{
-    view.current?.apply({items:visibleItems,joints:visibleJoints,selected:selectedId,mode,layer,build,showOpen,lockedNode,layout:visibleHeight===null?plan.layout:null,highlight});
-  },[visibleItems,visibleJoints,plan.layout,visibleHeight,highlight,selectedId,mode,layer,build,showOpen,lockedNode,Boolean(shared.value)]);
+    view.current?.apply({fittings:visibleFittings,items:visibleItems,joints:visibleJoints,selected:selectedId,mode,layer,build,showOpen,lockedNode,layout:visibleHeight===null?plan.layout:null,highlight});
+  },[visibleFittings,visibleItems,visibleJoints,plan.layout,visibleHeight,highlight,selectedId,mode,layer,build,showOpen,lockedNode,Boolean(shared.value)]);
   const previewPoint=lockedNode??hover;
   useLayoutEffect(()=>{
     const ghost=build && previewPoint && ['build','move'].includes(mode)
       ? {...build,p:previewPoint,id:mode==='move'?build.id:'preview'} : null;
-    view.current?.ghost(ghost,Boolean(ghost && placementError(ghost,plan.items)),ghost?lockedNode:null);
+    view.current?.ghost(ghost,Boolean(ghost && (placementError(ghost,plan.items) || mountBaseError(ghost,plan.items))),ghost?lockedNode:null);
   },[build,previewPoint,lockedNode,mode,plan.items]);
   useLayoutEffect(()=>{
     if (saver.current.id===doc.id) saver.current.stage(plan);
@@ -765,18 +791,25 @@ function App({initialRecord,initialInventory}) {
   useEffect(()=>()=>clearTimeout(timer.current),[]);
 
   const actions={
+    setAccessory:(key,n)=>{
+      if ((plan.accessories?.[key]??0)===n) return;
+      const accessories={...plan.accessories,[key]:n};
+      if (!n) delete accessories[key];
+      commit({...plan,accessories});
+    },
     endpoint,clear:()=>{setSelectedId(null);setExtension(null);},change:editSelected,remove:removeSelected,
     liftPanel:(delta)=>{
       const [x,y,z]=selected.p;
       setAssemblyHeight(null);
       editSelected({p:[x,y+delta,z]});
     },
-    attachSlope:(type)=>{
+    attachSlope:(type,adjustment)=>{
       const mount=selected && angleMount(selected);
       if (!mount) return;
       const piece=makePart(type,mount.socket,mount.slope,newPartColor(type));
+      if (adjustment) piece.lengthAdjustment=adjustment;
       const invalid=placementError(piece,plan.items);
-      if (invalid || plan.items.length>=1500) return announce(invalid||'此方案最多可放置 1500 个零件。');
+      if (invalid || capacityError) return announce(invalid||capacityError);
       setAssemblyHeight(null);
       commit({...plan,items:updateTube(plan.items,null,piece)});
       setSelectedId(piece.id);
@@ -837,8 +870,7 @@ function Workshop() {
       const {data}=await listPlans();
       const id=lastActivePlan();
       const row=data.find((item)=>item.id===id) ?? data.find((item)=>item.id==='front-shop') ?? data[0];
-      const opened=row ? await loadPlan(row.id) : await createPlan(emptyPlan('未命名方案',{},
-        readKitInventory({quantities:{evolution:1,'pyramid-upgrade':1}})));
+      const opened=row ? await loadPlan(row.id) : await createPlan(emptyPlan('未命名方案'));
       rememberPlan(opened.id);
       setRecord({opened,inventory:await loadInventory()});
     } catch {

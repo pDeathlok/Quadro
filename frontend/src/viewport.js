@@ -1,3 +1,4 @@
+import { fittingKey, roundTextileFolds } from './qdf-fittings.js';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -118,6 +119,16 @@ export function createLibrary() {
       return;
     }
     if (piece.type==='j2corner') {
+      if (piece.thumbnail) {
+        const [a,b]=piece.o.split(',').map(arm=>new T.Vector3(...directions[arm]));
+        const tangent=.038, length=.088, radius=.017;
+        const curve=new T.QuadraticBezierCurve3(a.clone().multiplyScalar(tangent),new T.Vector3(),b.clone().multiplyScalar(tangent));
+        addMesh(root,geometry('corner-icon-bend',()=>new T.TubeGeometry(curve,16,radius,24,false)),mat);
+        for (const axis of [a,b]) {
+          cylinder(root,axis.clone().multiplyScalar(tangent),axis.clone().multiplyScalar(length),radius,mat,true);
+        }
+        return;
+      }
       const elbow=geometry('elbow:'+piece.o,()=>{
         const [from,to]=piece.o.split(',').map(arm=>new T.Vector3(...directions[arm]).multiplyScalar(.025));
         const curve=new T.QuadraticBezierCurve3(from,new T.Vector3(),to);
@@ -154,6 +165,50 @@ export function createLibrary() {
   };
 
   return {
+    fitting(f,style='') {
+      const root=new T.Group();
+      root.position.copy(world(f.p));
+      root.quaternion.fromArray(f.q);
+      const mat=material(f.color,style);
+      const rod=(a,b,r)=>cylinder(root,world(a),world(b),r,mat);
+      if (f.kind==='multi-wheel2') {
+        const rim=addMesh(root,geometry('wheel-rim',()=>new T.TorusGeometry(.115,.018,12,32)),mat);
+        rim.rotation.y=Math.PI/2;
+        for (let i=0;i<6;i++) rod([0,0,0],[0,11*Math.cos(i*Math.PI/3),11*Math.sin(i*Math.PI/3)],.007);
+      } else if (f.kind==='connector3') {
+        for (let i=0;i<6;i++) if (f.mask & (1<<i)) {
+          const tip=[0,0,0]; tip[Math.floor(i/2)]=i%2?-4:4;
+          rod([0,0,0],tip,.019);
+        }
+      } else if (['tube2','alu2','alu-connector2'].includes(f.kind)) {
+        rod([0,0,0],[f.length+f.adjustment+(f.kind==='tube2'?5:0),0,0],f.kind==='tube2'?.0245:.01);
+      } else if (f.kind==='round-tube2') {
+        const radius=f.length+f.adjustment+5;
+        let last=[0,0,0];
+        for (let i=1;i<=16;i++) {
+          const angle=i*Math.PI/32;
+          const next=[radius*Math.sin(angle),radius*(1-Math.cos(angle)),0];
+          rod(last,next,.0245);
+          last=next;
+        }
+      } else if (['panel2','textil2'].includes(f.kind)) {
+        const fabric=addMesh(root,geometry('fabric-sheet',()=>new T.BoxGeometry(1,1,.004)),mat);
+        fabric.scale.set(f.size[1]/100,f.size[0]/100,1);
+      } else if (['slide2','curved-slide2'].includes(f.kind)) {
+        let previous=[0,0,0];
+        for (let i=1;i<=12;i++) {
+          const t=i/12, a=t*Math.PI/2;
+          const next=f.kind==='slide2'?[0,-80*t,120*t]:[60*(1-Math.cos(a)),-80*t,60*Math.sin(a)];
+          rod(previous,next,.025);
+          previous=next;
+        }
+      } else {
+        // The QDF gives the pose but no verified outer envelope for these parts.
+        addMesh(root,geometry('fitting-anchor',()=>new T.OctahedronGeometry(.036)),mat);
+        rod([0,0,0],[6,0,0],.007);
+      }
+      return root;
+    },
     make(piece, style = '') {
       const root = new T.Group();
       const kind = parts[piece.type]?.group ?? 'joint';
@@ -209,21 +264,22 @@ function buildThumbnails(renderer, library) {
   renderer.setClearColor(0x000000,0);
   const urls = {};
   for (const [type, part] of Object.entries(parts)) {
-    const o = part.group === 'joint' ? part.orientations[0] : part.group === 'panel' ? 'XY' : 'X';
+    const cornerIcon=type==='j2corner';
+    const o = cornerIcon ? 'X,Y' : part.group === 'joint' ? part.orientations[0] : part.group === 'panel' ? 'XY' : 'X';
     const piece = {id:type,type,p:[0,0,0],o,color:part.color,thumbnail:true};
     const item = library.make(piece);
     if (part.group === 'tube') item.rotation.z=.32;
-    if (part.group === 'joint') item.rotation.y=Math.PI;
+    if (part.group === 'joint' && !cornerIcon) item.rotation.y=Math.PI;
     scene.add(item);
     const box = new T.Box3().setFromObject(item);
     const center = box.getCenter(new T.Vector3());
     const span = box.getSize(new T.Vector3()).length();
-    const angle = part.group === 'tube' ? new T.Vector3(-.46,.17,1)
+    const angle = cornerIcon ? new T.Vector3(.55,.42,1) : part.group === 'tube' ? new T.Vector3(-.46,.17,1)
       : part.group === 'panel' ? new T.Vector3(.07,.10,1) : new T.Vector3(-.85,.74,1);
     camera.position.copy(center).addScaledVector(angle.normalize(),2);
     camera.lookAt(center);
     const height = part.group === 'tube' ? Math.max(.18,Math.min(.5,span*.86))
-      : span*(part.group === 'panel' ? .93 : 1.18);
+      : span*(cornerIcon ? .92 : part.group === 'panel' ? .93 : 1.18);
     camera.left=-height*1.32/2; camera.right=height*1.32/2; camera.top=height/2; camera.bottom=-height/2;
     camera.updateProjectionMatrix();
     renderer.render(scene,camera);
@@ -724,6 +780,13 @@ export class Viewport {
     const {items,build,lockedNode}=this.data;
     const visible=build && lockedNode ? [...items,{...build,p:lockedNode}] : items;
     const {min,max} = modelBounds(visible);
+    if (this.data.fittings?.length) {
+      const box=new T.Box3().setFromObject(this.model);
+      if (!box.isEmpty()) for (const [i,axis] of ['x','y','z'].entries()) {
+        min[i]=Math.min(min[i],box.min[axis]*100);
+        max[i]=Math.max(max[i],box.max[axis]*100);
+      }
+    }
     const center = world(min).add(world(max)).multiplyScalar(.5);
     const isCentral=['central-shop-v2','central-shop-v3'].includes(this.data.layout);
     const isShop=isCentral || this.data.layout==='shop-climb-2x2';
@@ -770,7 +833,7 @@ export class Viewport {
     this.controls.mouseButtons.LEFT=mode === 'pan' ? T.MOUSE.PAN : T.MOUSE.ROTATE;
     this.controls.touches.ONE=mode === 'pan' ? T.TOUCH.PAN : T.TOUCH.ROTATE;
 
-    if (old.items !== items || old.joints !== joints || old.selected !== selected || old.highlight !== data.highlight) {
+    if (old.items !== items || old.joints !== joints || old.selected !== selected || old.highlight !== data.highlight || old.fittings!==data.fittings) {
       this.model.clear();
       const activeJoints = new Map(joints.map((joint) => [pointKey(joint.socket??joint.p),joint]));
       const styleFor=piece=>data.highlight
@@ -789,6 +852,8 @@ export class Viewport {
       for (const joint of joints) if (joint.type) {
         this.model.add(this.library.make(joint,styleFor(joint)));
       }
+      const folds=roundTextileFolds(data.fittings??[]);
+      for (const f of data.fittings??[]) this.model.add(this.library.fitting(f,styleFor({type:fittingKey(f,folds)})));
       this.points = [...new Map(items.flatMap(partPoints).map((p)=>[pointKey(p),p])).values()];
     }
 

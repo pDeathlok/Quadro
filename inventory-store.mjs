@@ -1,7 +1,7 @@
-import {createHash,randomUUID} from 'node:crypto';
-import {open,readFile,rename,rm} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {ApiError} from './plan-store.mjs';
+import {ApiError,createQueue,writeJson} from './storage.mjs';
 import {readKitInventory,readLooseParts} from './frontend/src/kit-inventory.js';
 
 function ordered(value) {
@@ -13,20 +13,9 @@ const inventoryOf=value=>({inventory:readLooseParts(value.inventory),kitInventor
 
 export function workshopInventory(directory,plans) {
   const path=join(directory,'inventory.json');
-  let queue=Promise.resolve();
-  function exclusive(fn) {
-    const result=queue.then(fn);
-    queue=result.catch(()=>{});
-    return result;
-  }
+  const exclusive=createQueue();
   async function write(value) {
-    const temp=path+'.'+randomUUID()+'.tmp';
-    try {
-      const file=await open(temp,'wx',0o600);
-      try {await file.writeFile(JSON.stringify(value,null,2)+'\n'); await file.sync();}
-      finally {await file.close();}
-      await rename(temp,path);
-    } finally {await rm(temp,{force:true});}
+    await writeJson(path,value);
     return {value,revision:digest(value)};
   }
   async function current() {
@@ -52,9 +41,11 @@ export function workshopInventory(directory,plans) {
     read:()=>exclusive(current),
     save:(revision,raw)=>exclusive(async()=>{
       const record=await current();
-      if (revision!==record.revision) throw new ApiError(412,'inventory_conflict','共享库存已更新，请核对最新数量后再修改。');
       if (!raw?.kitInventory || !raw?.inventory) throw new ApiError(422,'invalid_inventory','库存格式无效。');
-      return write(inventoryOf(raw));
+      const value=inventoryOf(raw);
+      if (record.value && digest(value)===record.revision) return record;
+      if (revision!==record.revision) throw new ApiError(412,'inventory_conflict','共享库存已更新，请核对最新数量后再修改。');
+      return write(value);
     }),
   };
 }

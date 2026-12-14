@@ -53,9 +53,9 @@ const connector = (name,arms)=>({name,group:'joint',arms,color:'graphite',orient
 const angleArms=['-Y','Y+Z'];
 const anglePoses=new Set([signature(angleArms)]);
 const mountPoses=[];
-for (const slope of ['X+Y','-X+Y','Y+Z','Y-Z','X-Y','-X-Y','-Y+Z','-Y-Z']) {
-  const horizontal=orthogonal.find((key)=>!key.includes('Y') && dot(straight[key],directions[slope])>0);
-  mountPoses.push('mount:'+opposite(horizontal)+','+slope);
+for (const outward of orthogonal) for (const incline of diagonal) {
+  if (Math.abs(dot(directions[outward],directions[incline])+slope)<1e-8)
+    mountPoses.push('mount:'+outward+','+incline);
 }
 for (const a of directionKeys) for (const b of directionKeys) {
   if (Math.abs(dot(directions[a],directions[b])+slope)<1e-8) anglePoses.add(signature([a,b]));
@@ -64,7 +64,7 @@ for (const a of directionKeys) for (const b of directionKeys) {
 export const parts = {
   t35:tube(35,'green'), t25:tube(25,'blue'), t15:tube(15,'yellow'),
   j3:connector('三向接头',['X','Y','Z']), p40:panel(40,40,'red'), p20:panel(40,20,'blue'),
-  wedge45:{name:'45° 斜接头',group:'joint',arms:angleArms,color:'graphite',orientations:[...anglePoses,...mountPoses]},
+  wedge45:{name:'45° 斜接头',group:'joint',arms:angleArms,color:'graphite',orientations:[...mountPoses,...anglePoses]},
   t10:tube(10,'blue'), t20:tube(20,'red'), t52:tube(52,'blue'), t75:tube(75,'green'),
   j2corner:connector('直角接头',['X','Z']), j2straight:connector('直通接头',['X','-X']),
   j3flat:connector('T 形接头',['X','-X','Z']),

@@ -1,3 +1,4 @@
+import { fittingCount } from './qdf-fittings.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy,Download,FileBox,FilePlus2,FolderOpen,Upload,X } from 'lucide-react';
 import { listPlans } from './plan-files.js';
@@ -36,14 +37,16 @@ export function PlanLibrary({ current, plan, busy, error, onClose, onOpen, onNew
       <button type="button" className="button" disabled={busy} onClick={onDuplicate}><Copy />另存副本</button>
       <button type="button" className="button" disabled={busy} onClick={onImport}><Upload />导入 JSON / QDF</button>
       <button type="button" className="button" disabled={busy} onClick={onExport}><Download />导出当前方案</button>
-      <button type="button" className="button" disabled={busy || !plan.items.length} onClick={onExportPdf}><Download />导出多视角 PDF</button>
+      <button type="button" className="button" disabled={busy || (!plan.items.length && !plan.fittings?.length)} onClick={onExportPdf}><Download />导出多视角 PDF</button>
     </div>
     {(error || loadError) && <p role="alert" className="plan-library-alert">{error || loadError}
       {loadError && <button type="button" className="button plain" onClick={()=>refresh()}>重试</button>}</p>}
     {qdfPreview && <section className="stock-summary qdf-preview" aria-label="QDF 转换预览">
       <h3>{qdfPreview.plan.title}</h3>
-      <p>可转换 {qdfPreview.plan.items.length} 个标准直管或面板。{qdfPreview.inferred>0 &&
-        '文件中的 '+qdfPreview.inferred+' 条普通接头记录将按导入后的管端重新计算。'}</p>
+      <p>可转换 {qdfPreview.plan.items.length} 个可建模零件。</p>
+      {!!qdfPreview.plan.fittings?.length && <p>另保留 {fittingCount(qdfPreview.plan.fittings)} 件配件的安装位置、方向和用量。管件、面板、轮子、矩形织物和滑梯主体显示示意形状，顶篷等配件显示安装点。</p>}
+      {!!qdfPreview.inactive && <p>已排除 {qdfPreview.inactive} 条历史记录。</p>}
+      {qdfPreview.warnings.map((warning,i)=><p key={i}>{warning}</p>)}
       {qdfPreview.skipped.length>0 && <p>这些记录将跳过：{qdfPreview.skipped.map(([kind,count])=>kind+' × '+count).join('、')}。</p>}
       <div className="check-actions">
         <button type="button" className="button primary" disabled={busy} onClick={onConfirmQdf}>另存为新方案</button>
@@ -58,7 +61,7 @@ export function PlanLibrary({ current, plan, busy, error, onClose, onOpen, onNew
           <button type="button" className={'plan-library-file'+(active?' active':'')} disabled={busy} onClick={()=>onOpen(item.id)}>
             <FileBox size={22} aria-hidden="true" />
             <span><strong>{active?plan.title:item.title}</strong>
-              <small>{active?plan.items.length:item.partCount} 个零件 · {date.format(new Date(item.updatedAt))}</small></span>
+              <small>{active?plan.items.length+fittingCount(plan.fittings):item.partCount} 个零件 · {date.format(new Date(item.updatedAt))}</small></span>
             <b>{active?'当前方案':'打开'}</b>
           </button>
         </li>;

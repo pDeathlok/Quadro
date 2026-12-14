@@ -23,7 +23,7 @@ export async function makePlanPdf(plan) {
   const library=createLibrary();
   try {
     const scene=new T.Scene(), model=new T.Group();
-    const joints=jointsFor(plan.items).filter(joint=>joint.type);
+    const joints=jointsFor(plan.items,plan.fittings).filter(joint=>joint.type);
     const nodes=new Set(joints.map(joint=>pointKey(joint.socket??joint.p)));
     for (const item of plan.items) {
       if (parts[item.type].group==='joint') continue;
@@ -34,6 +34,7 @@ export async function makePlanPdf(plan) {
       }
     }
     for (const joint of joints) model.add(library.make(joint));
+    for (const f of plan.fittings??[]) model.add(library.fitting(f));
     scene.add(model);
     const bounds=new T.Box3().setFromObject(model);
     const center=bounds.getCenter(new T.Vector3()), distance=bounds.getSize(new T.Vector3()).length()+1;
@@ -66,7 +67,7 @@ export async function makePlanPdf(plan) {
       ctx.fillStyle='#fff'; ctx.fillRect(0,0,sheet.width,sheet.height);
       ctx.fillStyle='#253b40'; ctx.font='600 38px sans-serif';
       ctx.fillText(plan.title,54,64,1440);
-      ctx.font='28px sans-serif'; ctx.fillText(label,54,118);
+      ctx.font='28px sans-serif'; ctx.fillText(label+(plan.fittings?.length?' · 导入配件含安装点与示意外形':''),54,118);
       ctx.fillStyle='#47605e'; ctx.font='24px sans-serif';
       ctx.fillText((index+1)+' / '+views.length,1515,114);
       ctx.fillStyle='#ccd8d6'; ctx.fillRect(54,145,1572,2);

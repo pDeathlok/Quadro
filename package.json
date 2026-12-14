@@ -7,6 +7,7 @@
   "scripts": {
     "setup": "npm --prefix frontend ci --include=dev && npm run build",
     "build": "npm --prefix frontend run build",
+    "test": "node --test tests/parts.test.mjs tests/storage.test.mjs",
     "start": "node server.mjs"
   }
 }

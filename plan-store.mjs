@@ -1,20 +1,14 @@
+import {ApiError,createQueue,writeJson} from './storage.mjs';
+import { fittingCount } from './frontend/src/qdf-fittings.js';
 import { createHash,randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir,open,readdir,rename,rm } from 'node:fs/promises';
+import { mkdir,open,readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { validatePlan } from './frontend/src/model.js';
 
 export const maxPlanBytes=2_000_000;
 export const planIdPattern='[a-zA-Z0-9_-]{1,64}';
 const planName=new RegExp('^('+planIdPattern+')\\.quadro\\.json$');
-
-export class ApiError extends Error {
-  constructor(status,code,message) {
-    super(message);
-    this.status=status;
-    this.code=code;
-  }
-}
 
 function checkedPlan(value) {
   try {
@@ -26,7 +20,7 @@ function checkedPlan(value) {
 
 export function createPlanStore(directory) {
   const ready=mkdir(directory,{recursive:true});
-  let queue=Promise.resolve();
+  const exclusive=createQueue();
   const path=(id)=>join(directory,id+'.quadro.json');
 
   async function read(id) {
@@ -57,7 +51,7 @@ export function createPlanStore(directory) {
     for (const id of ids) {
       try {
         const {updatedAt,plan}=await read(id);
-        data.push({id,updatedAt,title:plan.title,partCount:plan.items.length});
+        data.push({id,updatedAt,title:plan.title,partCount:plan.items.length+fittingCount(plan.fittings)});
       } catch {
         unreadable.push(id+'.quadro.json');
       }
@@ -67,25 +61,8 @@ export function createPlanStore(directory) {
   }
 
   async function write(id,plan) {
-    const bytes=JSON.stringify(plan,null,2)+'\n';
-    if (Buffer.byteLength(bytes)>maxPlanBytes) throw new ApiError(413,'plan_too_large','方案文件超过 2 MB。');
-    const temp=join(directory,'.'+id+'-'+randomUUID()+'.tmp');
-    try {
-      const file=await open(temp,'wx',0o600);
-      try { await file.writeFile(bytes,'utf8'); await file.sync(); }
-      finally { await file.close(); }
-      await rename(temp,path(id));
-    } catch (error) {
-      await rm(temp,{force:true}).catch(()=>{});
-      throw error;
-    }
+    await writeJson(path(id),plan,maxPlanBytes);
     return read(id);
-  }
-
-  function exclusive(task) {
-    const next=queue.then(task);
-    queue=next.catch(()=>{});
-    return next;
   }
 
   return {
